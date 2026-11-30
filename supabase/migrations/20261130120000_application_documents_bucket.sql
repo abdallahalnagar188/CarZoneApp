@@ -6,7 +6,8 @@
 -- shows document names only. Making the bucket private therefore breaks no screen; admins
 -- will need short-lived signed URLs when document previews are added.
 --
--- PENDING (not in schema_migrations). Renumbered from 20261118120000 (written before the baseline, never applied).
+-- PENDING (not in schema_migrations). Renumbered from 20261118120000, then from 20261127130000 (2026-11-30: it must sort
+-- after the versions already applied on stage). Never applied anywhere.
 -- Live on 2026-11-26 the bucket is already private (public = false) but allowed_mime_types is
 -- {application/pdf,image/jpeg,image/png}: the upload route also accepts WebP, so a WebP document fails at storage.
 -- Applying this adds image/webp. Check first (read-only):

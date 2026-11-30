@@ -1,4 +1,11 @@
-# WASH UP database (Supabase project `tbcmgdwzarfdgzzmmele`)
+# WASH UP database
+
+| Environment | Supabase project | Account | Migrated by |
+|---|---|---|---|
+| **stage** | `tbcmgdwzarfdgzzmmele` (was "production" until 2026-11-30; the store builds of both apps still use it) | personal | every stage release: branch `stage` of this repo, applied by washup-vendor `db-deploy.yml` |
+| **production** | `euvtntyurffaeetyifrz` (empty, initialized from the baseline) | washup.eg@gmail.com | only tags `prod-db-apply-*` in washup-vendor, only the files approved in its `db/production/approved-migrations.sha256` |
+
+The release procedure for both: washup-vendor `docs/RELEASE.md`.
 
 **This folder is the only source of truth for the database schema** of every WASH UP app: this customer app,
 the partner portal (`washup-vendor`), the Super Admin (`washup-superadmin`) and the owner app (through the
@@ -24,11 +31,10 @@ portal API). The portals keep no migrations of their own any more (GAP-007, deci
    one-off cleanups are **not** migrations: put them in a reviewed script outside `migrations/`.
 3. If a portal writes a new table or column, add the GRANT + policy for `washup_vendor_panel` in the same migration
    and re-run `tests/20261127110000_vendor_panel_tenant_role.test.sql` (it must say `0 failed`).
-4. Apply it to production through the history, never as ad-hoc DDL in the dashboard:
-   - CLI: `supabase link --project-ref tbcmgdwzarfdgzzmmele`, then `supabase db push` (runs only versions that are
-     not recorded yet).
-   - Or the SQL editor: run the file, then
-     `insert into supabase_migrations.schema_migrations (version, name) values ('<version>', '<name>');`
+4. Never apply it by hand (no dashboard DDL, no laptop `supabase db push`). Push it to this repo's `stage` branch and
+   release stage: the pipeline replays every pending file in a rolled-back transaction first, then applies each one in
+   its own transaction together with its `schema_migrations` row. Production gets it later through an approved tag
+   (washup-vendor docs/RELEASE.md). A migration that must wait for an app release goes to `deferred/` (see its README).
 5. Regenerate the types (`supabase gen types typescript --project-id tbcmgdwzarfdgzzmmele > supabase/database.types.ts`,
    or Dashboard → Integrations → Data API → Docs → "Generate and download types") and commit them with the migration.
 6. Tell the other apps' developers: the portals and the owner app read this schema too.
@@ -37,7 +43,7 @@ CI (`.github/workflows/db.yml`): `check-migrations.mjs` on every change under `s
 secret `SUPABASE_ACCESS_TOKEN` is set — a weekly / per-PR diff of `database.types.ts` against the live schema, which
 also catches DDL run in the dashboard outside this folder.
 
-## State of production (2026-11-26)
+## State of stage `tbcmgdwzarfdgzzmmele` (was production; 2026-11-26)
 
 - `supabase_migrations.schema_migrations` holds `20261127120000 baseline_production_schema` and later versions only.
   The rows recorded before the baseline (carZone's 8 foundation versions, the portals' and this app's migrations)
@@ -46,10 +52,10 @@ also catches DDL run in the dashboard outside this folder.
   after applying): `20261127140000` … `20261127143000` (GAP-060 settlements job timeout, GAP-061 staff/admin logins
   kept on "delete my account", GAP-062 share throttle + `branch_reviews()`).
 - Pending (in `migrations/`, not applied yet):
-  - `20261127130000_application_documents_bucket.sql` (GAP-001: adds `image/webp` to the private KYC bucket; the
+  - `20261130120000_application_documents_bucket.sql` (GAP-001: adds `image/webp` to the private KYC bucket; the
     upload route already accepts WebP).
-  - `20261127150000_reviews_private_columns.sql` (GAP-062 stage 2; tested 4/4 rolled back) — only after the
-    customer-app release that reads wash reviews through `branch_reviews()` is the minimum supported version.
+  - `deferred/20261127150000_reviews_private_columns.sql` (GAP-062 stage 2; tested 4/4 rolled back) — moved out of
+    `migrations/` so the stage pipeline does not run it before the customer-app release with `branch_reviews()` is the minimum.
 - Edge function `send-push` changed (GAP-093: re-reads the notification by id) — needs
   `supabase functions deploy send-push --no-verify-jwt`.
 - Outside the schema and set by hand on a new project: Vault secrets, Auth settings, edge-function deploys and
