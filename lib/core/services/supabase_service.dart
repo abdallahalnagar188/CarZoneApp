@@ -17,7 +17,7 @@ class SupabaseService {
     try {
       await Supabase.initialize(
         url: SupabaseConstants.supabaseUrl,
-        publishableKey: SupabaseConstants.supabaseAnonKey,
+        publishableKey: SupabaseConstants.supabasePublishableKey,
         httpClient: kDebugMode ? PrettyHttpLogger() : null,
       );
     } catch (e) {

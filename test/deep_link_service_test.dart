@@ -1,3 +1,4 @@
+import 'package:washup/core/constance/supabase_constants.dart';
 import 'package:washup/core/services/deep_link_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -28,7 +29,7 @@ void main() {
     });
 
     test('extracts branchId from Supabase Edge Function smart link (https://.../share-wash?id=br_maadi)', () {
-      final uri = Uri.parse('https://tbcmgdwzarfdgzzmmele.supabase.co/functions/v1/share-wash?id=br_maadi');
+      final uri = Uri.parse('${SupabaseConstants.shareBaseUrl}?id=br_maadi');
       final branchId = deepLinkService.extractBranchId(uri);
       expect(branchId, equals('br_maadi'));
     });
@@ -47,7 +48,7 @@ void main() {
       final url = DeepLinkService.buildShareUrl('br_oasis_nasr');
       expect(
         url,
-        equals('https://tbcmgdwzarfdgzzmmele.supabase.co/functions/v1/share-wash?id=br_oasis_nasr'),
+        equals('${SupabaseConstants.shareBaseUrl}?id=br_oasis_nasr'),
       );
     });
 

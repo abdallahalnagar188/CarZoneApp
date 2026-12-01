@@ -74,14 +74,24 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="washup" android:host="login-callback" />
             </intent-filter>
-            <!-- App Links (HTTPS Universal Link via Supabase) -->
+            <!-- App Links (HTTPS Universal Link via Supabase). The host is the Supabase
+                 project this build talks to: android/app/build.gradle.kts reads it from the
+                 same SUPABASE_URL dart-define as the Dart code (env/README.md). -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https"
-                      android:host="tbcmgdwzarfdgzzmmele.supabase.co"
+                      android:host="${supabaseHost}"
                       android:pathPrefix="/wash" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https"
+                      android:host="${supabaseHost}"
+                      android:pathPrefix="/functions/v1/share-wash" />
             </intent-filter>
         </activity>
         <!-- Live booking updates pushed by the server while the app is closed (send-push, kind=live_booking). -->

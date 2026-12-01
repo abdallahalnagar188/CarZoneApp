@@ -1,19 +1,93 @@
-# washup
+# WASH UP (customer app)
 
-A new Flutter project.
+Flutter app for WASH UP customers. The database and the edge functions it talks to live in
+`supabase/` (the only schema history of the WASH UP database — see `supabase/README.md`).
 
-## Getting Started
+## Environments
 
-This project is a starting point for a Flutter application.
+The app builds against either Supabase project with no code edit. The values come from
+`env/stage.json` / `env/production.json` (public values only — a secret or a
+`service_role` key never goes in there; see `env/README.md`):
 
-A few resources to get you started if this is your first Flutter project:
+| Environment | Supabase project | Portal behind it |
+|---|---|---|
+| **stage** (default) | `tbcmgdwzarfdgzzmmele` | `washup-vendor.vercel.app` |
+| **production** | `euvtntyurffaeetyifrz` (washup.eg account) | `washup-partners.vercel.app` |
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+Three defines are read: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `SHARE_BASE_URL`.
+`SUPABASE_URL` also feeds the Android App Links host into `AndroidManifest.xml` through a
+`manifestPlaceholder` (`android/app/build.gradle.kts`), so an HTTPS share link opens the app
+of the matching environment. The OAuth callback stays `washup://login-callback` in both.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Without `--dart-define-from-file` everything is **stage**: `flutter run`, `flutter test`, CI
+and today's store builds are unchanged. `test/qa/env_config_test.dart` guards that.
+
+Both environments share one application id / bundle id (`com.alnagar.washup`) and one Firebase
+project (`chatapp-188`), so `google-services.json` and `GoogleService-Info.plist` stay as they
+are — and a stage build and a production build cannot sit on one phone at the same time.
+
+## Run
+
+```bash
+flutter pub get
+```
+
+```bash
+flutter run --dart-define-from-file=env/stage.json
+```
+
+```bash
+flutter run --dart-define-from-file=env/production.json
+```
+
+## Build
+
+Android, stage:
+
+```bash
+flutter build apk --release --dart-define-from-file=env/stage.json
+```
+
+```bash
+flutter build appbundle --release --dart-define-from-file=env/stage.json
+```
+
+Android, production:
+
+```bash
+flutter build apk --release --dart-define-from-file=env/production.json
+```
+
+```bash
+flutter build appbundle --release --dart-define-from-file=env/production.json
+```
+
+iOS (Codemagic builds and uploads the archive; add the same flag to its build command there):
+
+```bash
+flutter build ipa --release --dart-define-from-file=env/stage.json
+```
+
+```bash
+flutter build ipa --release --dart-define-from-file=env/production.json
+```
+
+A release build needs the upload key in `android/key.properties` (GAP-056). Shorebird patches
+carry the same flag:
+
+```bash
+shorebird patch android --dart-define-from-file=env/stage.json
+```
+
+## Checks
+
+```bash
+flutter analyze
+```
+
+```bash
+flutter test --exclude-tags live
+```
 
 ## CI
 

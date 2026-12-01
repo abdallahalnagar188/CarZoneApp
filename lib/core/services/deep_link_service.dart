@@ -5,6 +5,7 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
+import '../constance/supabase_constants.dart';
 import '../routing/app_routes.dart';
 import 'app_ready_gate.dart';
 import 'washup_db_service.dart';
@@ -22,8 +23,9 @@ class DeepLinkService extends GetxService {
 
   String? get pendingBranchId => _pendingBranchId;
 
-  static const String supabaseShareBaseUrl =
-      'https://tbcmgdwzarfdgzzmmele.supabase.co/functions/v1/share-wash';
+  /// `share-wash` of the environment this build talks to (`SHARE_BASE_URL`,
+  /// stage by default — see `env/README.md`).
+  static const String supabaseShareBaseUrl = SupabaseConstants.shareBaseUrl;
 
   static String buildShareUrl(String branchId) => '$supabaseShareBaseUrl?id=$branchId';
 

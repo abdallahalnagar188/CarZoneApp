@@ -30,7 +30,7 @@ void main() {
     await CacheHelper.init();
     await Supabase.initialize(
       url: SupabaseConstants.supabaseUrl,
-      publishableKey: SupabaseConstants.supabaseAnonKey,
+      publishableKey: SupabaseConstants.supabasePublishableKey,
     );
     await DioHelper.init();
   });
