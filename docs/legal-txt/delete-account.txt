@@ -1,0 +1,49 @@
+﻿Delete your Wash Up account
+========================================
+This page explains how to delete your account in the Wash Up app, by Wash Up, and what happens to your data.
+
+Delete it in the app
+----------------------------------------
+• Open Wash Up and sign in.
+• Go to Profile → Delete account.
+• Confirm. Your account is deleted straight away.
+
+Ask us to delete it
+----------------------------------------
+If you no longer have the app, email bdallhmsd807@gmail.com with the subject "Delete my Wash Up account" and the mobile number you signed up with. We confirm your identity and delete the account within 30 days.
+
+What is deleted
+----------------------------------------
+Your profile (name, mobile number and email), saved cars, favorite washes, reviews and sign-in details are permanently deleted.
+
+What is kept
+----------------------------------------
+Washes keep the record of past bookings they served, for their own accounts, without your name or mobile number. Nothing else is kept after deletion.
+
+See our Privacy Policy (https://tbcmgdwzarfdgzzmmele.supabase.co/storage/v1/object/public/legal/privacy.txt).
+
+────────────────────────────────────────
+
+حذف حسابك في واش أب
+========================================
+توضح هذه الصفحة طريقة حذف حسابك في تطبيق واش أب (Wash Up) وما يحدث لبياناتك.
+
+الحذف من داخل التطبيق
+----------------------------------------
+• افتح واش أب وسجّل الدخول.
+• اذهب إلى حسابي ← حذف الحساب.
+• أكّد الحذف، وسيُحذف حسابك فورًا.
+
+طلب الحذف منا
+----------------------------------------
+إذا لم يعد التطبيق لديك، أرسل رسالة إلى bdallhmsd807@gmail.com بعنوان «حذف حسابي في واش أب» مع رقم الموبايل الذي سجّلت به. نتحقق من هويتك ونحذف الحساب خلال 30 يومًا.
+
+ما يتم حذفه
+----------------------------------------
+يُحذف نهائيًا ملفك (الاسم ورقم الموبايل والبريد الإلكتروني) وسياراتك المحفوظة والمغاسل المفضلة وتقييماتك وبيانات الدخول.
+
+ما يتم الاحتفاظ به
+----------------------------------------
+تحتفظ المغاسل بسجل الحجوزات السابقة التي خدمتها لحساباتها، بدون اسمك أو رقم موبايلك. لا يُحتفظ بأي شيء آخر بعد الحذف.
+
+اطّلع على سياسة الخصوصية (https://tbcmgdwzarfdgzzmmele.supabase.co/storage/v1/object/public/legal/privacy.txt).
