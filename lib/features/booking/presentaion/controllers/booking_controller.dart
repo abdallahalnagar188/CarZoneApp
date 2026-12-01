@@ -32,6 +32,9 @@ class BookingController extends GetxController {
   final slot = Rxn<DateTime>();
   final slots = <SlotModel>[].obs;
   final loadingSlots = false.obs;
+
+  /// Why the slots could not be loaded; never replaced by made-up local slots (GAP-069).
+  final slotsError = RxnString();
   final confirming = false.obs;
   final createdOrder = Rxn<OrderModel>();
   final rescheduleOrder = Rxn<OrderModel>();
@@ -52,11 +55,39 @@ class BookingController extends GetxController {
   List<VehicleModel> get vehicles =>
       _db.vehicles.where((v) => v.customerId == _session.userId).toList();
 
-  PriceQuote get quote => _pricing.quote(
-        branchId: branchId.value,
-        primaryId: primaryId.value,
-        addonIds: addonIds.toList(),
-      );
+  /// create_order's price for the current choice (quote_order, GAP-034), once
+  /// loaded on the summary; the local estimate until then or without that RPC.
+  final serverQuote = Rxn<PriceQuote>();
+  String? _serverQuoteKey;
+
+  String get _quoteKey => '${branchId.value}|${primaryId.value}|${addonIds.join(',')}';
+
+  PriceQuote get quote {
+    final server = serverQuote.value;
+    final local = _pricing.quote(
+      branchId: branchId.value,
+      primaryId: primaryId.value,
+      addonIds: addonIds.toList(),
+    );
+    return server != null && _serverQuoteKey == _quoteKey ? server : local;
+  }
+
+  /// Asks the server what this booking will cost, so the summary shows the
+  /// price that will be charged.
+  Future<void> refreshQuote() async {
+    final primary = primaryId.value;
+    if (primary == null) return;
+    final key = _quoteKey;
+    try {
+      final q = await _pricing.serverQuote(branchId: branchId.value, primaryId: primary, addonIds: addonIds.toList());
+      if (key != _quoteKey) return;
+      _serverQuoteKey = key;
+      serverQuote.value = q;
+    } catch (e) {
+      // The local estimate stays; create_order prices the booking anyway.
+      debugPrint('[BookingController] quote_order failed: $e');
+    }
+  }
 
   int get durationMin => rescheduleOrder.value?.durationMin ?? quote.durationMin;
 
@@ -64,13 +95,21 @@ class BookingController extends GetxController {
 
   VehicleModel? get vehicle => vehicleId.value == null ? null : _db.vehicle(vehicleId.value!);
 
+  /// Today in the branch's time zone, not the phone's (GAP-069).
+  DateTime get branchToday {
+    final w = FormatHelper.wallClock(DateTime.now(), branchId: branchId.value.isEmpty ? null : branchId.value);
+    return DateTime(w.year, w.month, w.day);
+  }
+
   List<DateTime> get days {
-    final now = DateTime.now();
+    final now = branchToday;
     final max = branch?.settings.maxAdvanceDays ?? 7;
     return List.generate(max + 1, (i) => DateTime(now.year, now.month, now.day + i));
   }
 
-  bool isClosedDay(DateTime d) => branch == null || _availability.isClosedDay(branch!, d);
+  /// Unknown hours close nothing here: the server's slots decide (GAP-016).
+  bool isClosedDay(DateTime d) =>
+      branch == null || (branch!.hoursKnown && _availability.isClosedDay(branch!, d));
 
   Worker? _reconnect;
 
@@ -83,7 +122,7 @@ class BookingController extends GetxController {
         _selectNewCar = false;
       }
     });
-    // Slots shown while offline come from the local estimate; get the real ones.
+    // Slots that failed to load while offline: try again once back online.
     _reconnect = ConnectivityService.maybe?.onReconnect(() {
       if (Get.currentRoute == Routes.bookSlotRoute && !loadingSlots.value) loadSlots();
     });
@@ -98,8 +137,10 @@ class BookingController extends GetxController {
     noteController.clear();
     rescheduleOrder.value = null;
     createdOrder.value = null;
-    final now = DateTime.now();
-    day.value = DateTime(now.year, now.month, now.day);
+    slotsError.value = null;
+    serverQuote.value = null;
+    _serverQuoteKey = null;
+    day.value = branchToday;
   }
 
   void clearDraft() => _reset(branchId.value);
@@ -108,7 +149,9 @@ class BookingController extends GetxController {
     _reset(id);
     primaryId.value = serviceId;
     if (slot != null) {
-      day.value = DateTime(slot.year, slot.month, slot.day);
+      // The slot's day on the branch clock (slots are UTC instants).
+      final w = FormatHelper.wallClock(slot, branchId: id);
+      day.value = DateTime(w.year, w.month, w.day);
       this.slot.value = slot;
     }
     Get.toNamed(Routes.bookServiceRoute);
@@ -197,6 +240,7 @@ class BookingController extends GetxController {
     final b = branch;
     if (b == null) return;
     loadingSlots.value = true;
+    slotsError.value = null;
     slots.clear();
 
     try {
@@ -211,18 +255,8 @@ class BookingController extends GetxController {
           .where((s) => !s.full && !BranchTimeHelper.isSlotTooSoon(s.start, b.settings.bookingLeadMin))
           .toList();
       slots.assignAll(available);
-    } catch (_) {
-      final local = _availability.slotsFor(
-        b,
-        day.value,
-        durationMin: durationMin,
-        excludeOrderId: rescheduleOrder.value?.id,
-        includeFull: false,
-      );
-      final available = local
-          .where((s) => !s.full && !BranchTimeHelper.isSlotTooSoon(s.start, b.settings.bookingLeadMin))
-          .toList();
-      slots.assignAll(available);
+    } catch (e) {
+      slotsError.value = ApiException.messageFor(e);
     } finally {
       loadingSlots.value = false;
       if (slot.value != null &&
@@ -264,9 +298,7 @@ class BookingController extends GetxController {
       slot.value = null;
       await loadSlots();
       Utils.getSnakBar(
-        message: FormatHelper.isAr
-            ? 'الموعد المحدد قد فات بالفعل أو قريب جداً. يرجى اختيار موعد متاح أو الحجز ليوم آخر.'
-            : 'The selected slot has passed or is too soon. Please select an available slot or choose another day.',
+        message: 'book.slotTooSoonMsg'.tr,
         type: TosterTypes.warning,
       );
       return;
@@ -275,6 +307,7 @@ class BookingController extends GetxController {
       await _confirmReschedule();
       return;
     }
+    refreshQuote();
     Get.toNamed(Routes.bookSummaryRoute);
   }
 
@@ -291,9 +324,7 @@ class BookingController extends GetxController {
       slot.value = null;
       await loadSlots();
       Utils.getSnakBar(
-        message: FormatHelper.isAr
-            ? 'الموعد المحدد قد فات بالفعل أو قريب جداً. يرجى اختيار موعد متاح أو الحجز ليوم آخر.'
-            : 'The selected slot has passed or is too soon. Please select an available slot or choose another day.',
+        message: 'book.slotTooSoonMsg'.tr,
         type: TosterTypes.warning,
       );
     } on SlotOutsideHoursException {
@@ -301,9 +332,7 @@ class BookingController extends GetxController {
       slot.value = null;
       await loadSlots();
       Utils.getSnakBar(
-        message: FormatHelper.isAr
-            ? 'الموعد المحدد خارج ساعات العمل للمغسلة. يرجى اختيار موعد متاح.'
-            : 'The selected slot is outside branch operating hours. Please pick an available time.',
+        message: 'book.slotOutsideHours'.tr,
         type: TosterTypes.warning,
       );
     } on SlotTakenException catch (e) {
@@ -326,13 +355,11 @@ class BookingController extends GetxController {
     final uid = _session.userId;
     if (uid == null || primaryId.value == null || vehicleId.value == null || slot.value == null) return;
     final b = branch;
-    if (b != null && BranchTimeHelper.isSlotTooSoon(slot.value!, b.settings.leadTimeMin)) {
+    if (b != null && BranchTimeHelper.isSlotTooSoon(slot.value!, b.settings.bookingLeadMin)) {
       slot.value = null;
       await loadSlots();
       Utils.getSnakBar(
-        message: FormatHelper.isAr
-            ? 'الموعد المحدد قد فات بالفعل أو قريب جداً. يرجى اختيار موعد متاح أو الحجز ليوم آخر.'
-            : 'The selected slot has passed or is too soon. Please select an available slot or choose another day.',
+        message: 'book.slotTooSoonMsg'.tr,
         type: TosterTypes.warning,
       );
       Get.until((r) => r.settings.name == Routes.bookSlotRoute);
@@ -346,10 +373,13 @@ class BookingController extends GetxController {
         addonIds: addonIds.toList(),
         vehicleId: vehicleId.value!,
         slot: slot.value!,
-        note: noteController.text.trim().isEmpty ? null : noteController.text.trim(),
       );
+      // The note goes to the wash separately; the booking stands either way (GAP-035).
+      final note = noteController.text.trim();
+      final noteSaved = note.isEmpty || await _orders.addNote(order.id, note);
       confirming.value = false;
       createdOrder.value = order;
+      if (!noteSaved) Utils.getSnakBar(message: 'book.noteNotSent'.tr, type: TosterTypes.warning);
       Get.offNamedUntil(
         Routes.bookSuccessRoute,
         (r) => r.settings.name == Routes.mainRoute || r.settings.name == Routes.washDetailsRoute,
@@ -359,9 +389,7 @@ class BookingController extends GetxController {
       slot.value = null;
       await loadSlots();
       Utils.getSnakBar(
-        message: FormatHelper.isAr
-            ? 'الموعد المحدد قد فات بالفعل أو قريب جداً. يرجى اختيار موعد متاح أو الحجز ليوم آخر.'
-            : 'The selected slot has passed or is too soon. Please select an available slot or choose another day.',
+        message: 'book.slotTooSoonMsg'.tr,
         type: TosterTypes.warning,
       );
       Get.until((r) => r.settings.name == Routes.bookSlotRoute);
@@ -370,9 +398,7 @@ class BookingController extends GetxController {
       slot.value = null;
       await loadSlots();
       Utils.getSnakBar(
-        message: FormatHelper.isAr
-            ? 'الموعد المحدد خارج ساعات العمل للمغسلة. يرجى اختيار موعد متاح.'
-            : 'The selected slot is outside branch operating hours. Please pick an available time.',
+        message: 'book.slotOutsideHours'.tr,
         type: TosterTypes.warning,
       );
       Get.until((r) => r.settings.name == Routes.bookSlotRoute);

@@ -1,3 +1,5 @@
+import 'package:get/get.dart';
+
 import 'branch_model.dart';
 
 class BranchListingModel {
@@ -5,9 +7,12 @@ class BranchListingModel {
   final double km;
   final double rating;
   final int reviewCount;
-  final int? fromPrice;
+  final num? fromPrice;
   final bool open;
   final DateTime? nextSlot;
+
+  /// "New" for a wash nobody has rated yet, else its average (GAP-033).
+  String get ratingLabel => reviewCount == 0 ? 'rating.new'.tr : rating.toStringAsFixed(1);
 
   const BranchListingModel({
     required this.branch,
@@ -19,7 +24,7 @@ class BranchListingModel {
     required this.nextSlot,
   });
 
-  BranchListingModel withPrice(int? price) => BranchListingModel(
+  BranchListingModel withPrice(num? price) => BranchListingModel(
         branch: branch,
         km: km,
         rating: rating,

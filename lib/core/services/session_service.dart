@@ -92,7 +92,19 @@ class SessionService extends GetxService {
         if (sessionToken != null) {
           await saveToken(sessionToken);
         }
-        final cust = _db.customerById(authUser.id);
+        // An hourly token refresh or an update of the auth user (Apple name,
+        // phone change) only brings a new token: no reload of the profile,
+        // cars, reviews and favorites (GAP-070).
+        if (data.event == AuthChangeEvent.tokenRefreshed || data.event == AuthChangeEvent.userUpdated) {
+          return;
+        }
+        // A Google/Apple sign-up confirming its phone: the login screens
+        // finish it themselves (GAP-067), so do not open profile setup again.
+        if (Get.isRegistered<AuthController>() && Get.find<AuthController>().verifyingSocialPhone) {
+          return;
+        }
+        // Customer ids (cu_…) are not auth ids: match the row by its user_id.
+        final cust = _db.customers.firstWhereOrNull((c) => c.userId == authUser.id) ?? _db.customerById(authUser.id);
         if (cust != null) {
           await signIn(cust, token: sessionToken);
           if (Get.currentRoute == Routes.loginRoute || Get.currentRoute == Routes.otpRoute) {
@@ -153,12 +165,10 @@ class SessionService extends GetxService {
       final secure = await CacheHelper.safeRead(key: CacheKeys.userToken.name);
       if (secure != null && secure.isNotEmpty) {
         userToken.value = secure;
-      } else {
-        final cached = CacheController().getter(key: CacheKeys.userToken);
-        if (cached is String && cached.isNotEmpty) {
-          userToken.value = cached;
-        }
       }
+      // The token lives in secure storage only; drop the plain copy older
+      // versions kept in SharedPreferences (GAP-070).
+      await CacheController().setter(key: CacheKeys.userToken, value: null);
 
       // Check current Supabase active session token as definitive source
       final activeToken = SupabaseService.client.auth.currentSession?.accessToken;
@@ -199,8 +209,8 @@ class SessionService extends GetxService {
   Future<void> saveToken(String token) async {
     userToken.value = token;
     try {
+      // Secure storage only: no plain copy in SharedPreferences (GAP-070).
       await CacheHelper.assignSecureData(key: CacheKeys.userToken.name, value: token);
-      await CacheController().setter(key: CacheKeys.userToken, value: token);
       final uid = userId ?? SupabaseService.client.auth.currentUser?.id;
       if (uid != null) {
         await _db.updateCustomerToken(uid, token);
@@ -289,7 +299,7 @@ class SessionService extends GetxService {
           final res = await SupabaseService.client.auth.refreshSession();
           if (res.session != null) {
             await saveToken(res.session!.accessToken);
-            return refreshProfile();
+            return await refreshProfile();
           }
         } catch (refreshErr) {
           if (ApiException.from(refreshErr)?.isTransient ?? false) return;
@@ -316,14 +326,43 @@ class SessionService extends GetxService {
       await saveToken(effectiveToken);
     }
 
-    final guestId = CacheController().getter(key: CacheKeys.guestUserId);
-    if (guestId is String && guestId.isNotEmpty) {
-      await _db.migrateGuestFavorites(guestId, customer.id);
-      await CacheController().setter(key: CacheKeys.guestUserId, value: null);
-    }
+    // Guests no longer keep favorites (they sign in first, GAP-037); drop the
+    // id older versions stored.
+    await CacheController().setter(key: CacheKeys.guestUserId, value: null);
     await _db.loadFavorites(customer.id);
     await _db.fetchVehicles(customer.id);
     await _db.fetchMyReviews(customer.id);
+    // A language picked while signed out reaches the server now (GAP-036).
+    syncLocale();
+  }
+
+  /// Puts the app language on the customer row, so pushes use it (GAP-036).
+  Future<void> syncLocale([String? code]) async {
+    final u = user.value;
+    final lang = code ?? Get.locale?.languageCode ?? 'ar';
+    if (u == null || u.locale == lang) return;
+    await saveCustomerSettings({'locale': lang});
+  }
+
+  /// Saves the customer's own settings (locale, notify_reminders,
+  /// notify_offers) on their row. False when it was not saved: offline, or a
+  /// column the database does not have yet; the phone keeps its copy.
+  Future<bool> saveCustomerSettings(Map<String, dynamic> changes) async {
+    final u = user.value;
+    if (u == null) return false;
+    try {
+      await _db.updateCustomerProfile(u.id, changes);
+      final locale = changes['locale'];
+      if (locale is String) u.locale = locale;
+      final reminders = changes['notify_reminders'];
+      if (reminders is bool) u.notifyReminders = reminders;
+      final offers = changes['notify_offers'];
+      if (offers is bool) u.notifyOffers = offers;
+      return true;
+    } catch (e) {
+      dev.log('[SessionService] customer settings not saved: $e');
+      return false;
+    }
   }
 
   Future<void> signOut() async {

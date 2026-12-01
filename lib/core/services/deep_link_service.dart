@@ -5,6 +5,7 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
+import '../constance/supabase_constants.dart';
 import '../routing/app_routes.dart';
 import 'app_ready_gate.dart';
 import 'washup_db_service.dart';
@@ -22,8 +23,9 @@ class DeepLinkService extends GetxService {
 
   String? get pendingBranchId => _pendingBranchId;
 
-  static const String supabaseShareBaseUrl =
-      'https://tbcmgdwzarfdgzzmmele.supabase.co/functions/v1/share-wash';
+  /// `share-wash` of the environment this build talks to (`SHARE_BASE_URL`,
+  /// stage by default — see `env/README.md`).
+  static const String supabaseShareBaseUrl = SupabaseConstants.shareBaseUrl;
 
   static String buildShareUrl(String branchId) => '$supabaseShareBaseUrl?id=$branchId';
 
@@ -76,7 +78,8 @@ class DeepLinkService extends GetxService {
       if (orderId == null || orderId.isEmpty) return false;
       AppReadyGate.run(() {
         if (Get.currentRoute == Routes.bookingDetailsRoute && Get.arguments == orderId) return;
-        Get.toNamed(Routes.bookingDetailsRoute, arguments: orderId);
+        // Another booking page may be open: open this one on top (GAP-032).
+        Get.toNamed(Routes.bookingDetailsRoute, arguments: orderId, preventDuplicates: false);
       });
       return true;
     }
@@ -168,7 +171,8 @@ class DeepLinkService extends GetxService {
         return;
       }
 
-      Get.toNamed(Routes.washDetailsRoute, arguments: branchId);
+      // Another wash page may be open: open this one on top (GAP-032).
+      Get.toNamed(Routes.washDetailsRoute, arguments: branchId, preventDuplicates: false);
     } catch (e) {
       dev.log('[DeepLinkService] Navigation to wash failed: $e');
     }

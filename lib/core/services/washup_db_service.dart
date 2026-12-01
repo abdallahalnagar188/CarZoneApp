@@ -84,10 +84,45 @@ class WashUpDbService extends GetxService {
     for (final b in newBranches) {
       final index = branches.indexWhere((existing) => existing.id == b.id);
       if (index >= 0) {
-        branches[index] = b;
+        // A row without its hours/amenities/photos keeps the ones already loaded.
+        branches[index] = BranchModel.keepRelated(b, branches[index]);
       } else {
         branches.add(b);
       }
+    }
+  }
+
+  /// Runs a branches query embedding the related tables (hours, amenities,
+  /// photos), again without the amenity names if the database refuses them.
+  static Future<T> _withRelated<T>(Future<T> Function(String related) query) async {
+    try {
+      return await query(BranchModel.relatedSelect);
+    } on PostgrestException catch (e) {
+      dev.log('[WashUpDbService] related select refused (${e.code}): ${e.message}');
+      return query(BranchModel.relatedSelectBasic);
+    }
+  }
+
+  /// Opening hours, amenities and photos of [branchIds] that were loaded
+  /// without them (discover_branches returns the branch row only), GAP-016.
+  Future<void> _fetchBranchRelated(List<String> branchIds) async {
+    final missing = branchIds.where((id) => branch(id)?.detailsLoaded == false).toList();
+    if (missing.isEmpty) return;
+    try {
+      final res = await _withRelated(
+        (related) => ApiCall.read(
+          () => SupabaseService.client.from('branches').select('id, $related').inFilter('id', missing),
+          tag: 'branch hours',
+        ),
+      );
+      for (final r in res as List) {
+        final m = Map<String, dynamic>.from(r as Map);
+        final i = branches.indexWhere((b) => b.id == m['id']?.toString());
+        if (i >= 0) branches[i] = branches[i].withRelated(m);
+      }
+    } catch (e) {
+      // Hours stay unknown: the washes show no hours instead of made-up ones.
+      dev.log('[WashUpDbService] branch related rows error: $e');
     }
   }
 
@@ -106,7 +141,26 @@ class WashUpDbService extends GetxService {
     for (final r in newReviews) {
       final index = reviews.indexWhere((existing) => existing.id == r.id);
       if (index >= 0) {
-        reviews[index] = r;
+        final old = reviews[index];
+        // branch_reviews() rows carry no order / customer id (GAP-062): keep the ones already known for the
+        // customer's own review, so "already rated" checks keep working.
+        reviews[index] = (r.orderId == null && old.orderId != null) || (r.customerId == null && old.customerId != null)
+            ? ReviewModel(
+                id: r.id,
+                customerName: r.customerName,
+                branchId: r.branchId,
+                serviceName: r.serviceName,
+                stars: r.stars,
+                comment: r.comment,
+                createdAt: r.createdAt,
+                orderId: r.orderId ?? old.orderId,
+                customerId: r.customerId ?? old.customerId,
+                businessId: r.businessId ?? old.businessId,
+                serviceId: r.serviceId ?? old.serviceId,
+                tags: r.tags,
+                reply: r.reply,
+              )
+            : r;
       } else {
         reviews.add(r);
       }
@@ -223,7 +277,7 @@ class WashUpDbService extends GetxService {
         ApiCall.read(() => client.from('areas').select().eq('active', true).order('sort_order'), tag: 'areas'),
         ApiCall.read(() => client.from('countries').select().eq('active', true).order('sort_order'), tag: 'countries'),
         ApiCall.read(() => client.from('service_categories').select('id, name').order('id'), tag: 'categories'),
-        ApiCall.read(() => client.from('offers').select('*, offer_branches(branch_id)').limit(8), tag: 'offers'),
+        _fetchOffers(),
       ]);
 
       areas.assignAll(_rows(catalogResults[0], AreaModel.fromJson));
@@ -239,7 +293,12 @@ class WashUpDbService extends GetxService {
       if (from != null) {
         await discover(lat: from.lat, lng: from.lng, country: from.country, limit: 20, throwOnError: true);
       } else {
-        final res = await ApiCall.read(() => client.from('branches').select().eq('active', true).limit(20), tag: 'home branches');
+        final res = await _withRelated(
+          (related) => ApiCall.read(
+            () => client.from('branches').select('*, $related').eq('active', true).limit(20),
+            tag: 'home branches',
+          ),
+        );
         final list = _rows(res, BranchModel.fromJson);
         upsertBranches(list);
         await _fetchPrimaryServices(list.map((b) => b.id).toList());
@@ -272,6 +331,8 @@ class WashUpDbService extends GetxService {
                 .select('*, order_items(*), order_events(*)')
                 .eq('customer_id', lookupId)
                 .order('scheduled_at', ascending: false)
+                .order('at', referencedTable: 'order_events')
+                .order('position', referencedTable: 'order_items')
                 .limit(5),
             tag: 'home orders',
           );
@@ -295,6 +356,25 @@ class WashUpDbService extends GetxService {
       return false;
     } finally {
       isSyncing.value = false;
+    }
+  }
+
+  /// Live offers with their branches and, where the database lets the app read
+  /// them, their categories (create_order's offer rule, GAP-034).
+  static Future<dynamic> _fetchOffers() async {
+    final client = SupabaseService.client;
+    try {
+      return await ApiCall.read(
+        () => client.from('offers').select('*, offer_branches(branch_id), offer_categories(category_id)').eq('status', 'active').limit(8),
+        tag: 'offers',
+      );
+    } on PostgrestException catch (e) {
+      // offer_categories not readable yet (migration 20261126120000 not applied).
+      dev.log('[WashUpDbService] offers without categories (${e.code}): ${e.message}');
+      return ApiCall.read(
+        () => client.from('offers').select('*, offer_branches(branch_id)').eq('status', 'active').limit(8),
+        tag: 'offers',
+      );
     }
   }
 
@@ -335,8 +415,10 @@ class WashUpDbService extends GetxService {
           ),
       ];
       upsertBranches(rows.map((r) => r.branch).toList());
-      await _fetchPrimaryServices(rows.map((r) => r.branch.id).toList());
-      return rows;
+      final ids = rows.map((r) => r.branch.id).toList();
+      await Future.wait([_fetchPrimaryServices(ids), _fetchBranchRelated(ids)]);
+      // The cached branches now carry their hours, amenities and photos.
+      return [for (final r in rows) (branch: branch(r.branch.id) ?? r.branch, km: r.km, fromPrice: r.fromPrice)];
     } catch (e) {
       dev.log('[WashUpDbService] discover error: $e');
       if (throwOnError) rethrow;
@@ -369,10 +451,16 @@ class WashUpDbService extends GetxService {
     try {
       final client = SupabaseService.client;
       final results = await Future.wait<dynamic>([
-        ApiCall.read(() => client.from('branches').select().eq('id', branchId).maybeSingle(), tag: 'branch'),
+        _withRelated(
+          (related) => ApiCall.read(
+            () => client.from('branches').select('*, $related').eq('id', branchId).maybeSingle(),
+            tag: 'branch',
+          ),
+        ),
         ApiCall.read(() => client.from('services').select().eq('branch_id', branchId), tag: 'branch services'),
+        // Public columns only (GAP-062): no customer id or wash report reason; newest first, at most 25.
         ApiCall.read(
-          () => client.from('reviews').select().eq('branch_id', branchId).order('created_at', ascending: false).limit(25),
+          () => client.rpc('branch_reviews', params: {'p_branch_id': branchId, 'p_limit': 25}),
           tag: 'branch reviews',
         ),
       ]);
@@ -397,10 +485,13 @@ class WashUpDbService extends GetxService {
   }
 
   /// 5. Bookings Page fetch: loads user's bookings with pagination (.range).
+  /// Orders per page of the Bookings tab.
+  static const bookingsPageSize = 15;
+
   Future<List<OrderModel>> fetchUserBookings({
     required String userId,
     int page = 0,
-    int pageSize = 15,
+    int pageSize = bookingsPageSize,
     bool throwOnError = false,
   }) async {
     try {
@@ -414,6 +505,9 @@ class WashUpDbService extends GetxService {
             .select('*, order_items(*), order_events(*)')
             .eq('customer_id', effectiveCustId)
             .order('scheduled_at', ascending: false)
+            // Timelines in order (GAP-039).
+            .order('at', referencedTable: 'order_events')
+            .order('position', referencedTable: 'order_items')
             .range(from, to),
         tag: 'bookings page $page',
       );
@@ -512,25 +606,6 @@ class WashUpDbService extends GetxService {
     }
   }
 
-  /// Migrates any favorites recorded under guest ID to target user ID
-  Future<void> migrateGuestFavorites(String guestId, String targetUserId) async {
-    if (guestId == targetUserId || favorites.isEmpty) return;
-    try {
-      final effectiveTargetId = _customerIdFor(targetUserId);
-      final rows = favorites.map((bid) => {'customer_id': effectiveTargetId, 'branch_id': bid}).toList();
-      await ApiCall.write(
-        () => SupabaseService.client.from('customer_favorites').upsert(
-              rows,
-              onConflict: 'customer_id,branch_id',
-              ignoreDuplicates: true,
-            ),
-        tag: 'migrate favorites',
-      );
-    } catch (e) {
-      dev.log('[WashUpDbService] Error migrating guest favorites: $e');
-    }
-  }
-
   // Remote Write Operations (orders go through OrderService RPCs)
   /// Throws [ApiException] on a connection failure, or the server's error.
   Future<void> saveVehicle(VehicleModel vehicle) async {
@@ -609,6 +684,16 @@ class WashUpDbService extends GetxService {
     }
   }
 
+  /// Saves the columns a customer may change on their own row (the server's
+  /// guard trigger keeps phone, status and the auth link). Throws when the
+  /// server did not save it, so the screen never claims a save that failed.
+  Future<void> updateCustomerProfile(String customerId, Map<String, dynamic> changes) async {
+    await ApiCall.write(
+      () => SupabaseService.client.from('customers').update(changes).eq('id', customerId).select('id').single(),
+      tag: 'update customer',
+    );
+  }
+
   Future<void> updateCustomerToken(String customerId, String? token) async {
     try {
       final cust = customerById(customerId);
@@ -636,12 +721,11 @@ class WashUpDbService extends GetxService {
             ),
             tag: 'save push device',
           );
-        } else if (token == null) {
-          await ApiCall.write(
-            () => SupabaseService.client.from('push_devices').delete().eq('user_id', authUser.id),
-            tag: 'remove push device',
-          );
         }
+        // Signing out no longer deletes every push device of the auth user: the
+        // same account may also be signed in to the owner app or on another
+        // phone. NotificationService.unregisterDevice removes only this
+        // device's customer-app token (GAP-094).
       }
     } catch (e) {
       dev.log('[WashUpDbService] Error updating customer push device in Supabase: $e');

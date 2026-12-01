@@ -16,7 +16,9 @@
 // Security: fails closed. Every request must carry the x-webhook-secret header
 // matching the webhook secret (Vault send_push_webhook_secret, which the trigger
 // also sends; see index.ts). The function is deployed with --no-verify-jwt, so
-// this header is the only gate.
+// this header is the only gate. The payload is only a hint (GAP-093): the
+// notification is re-read by id from the database, so a caller holding the
+// secret cannot push text or recipients of its own.
 import type { FcmSend, SendResult } from "./fcm.ts";
 import { type LiveDeps, sendLiveUpdate } from "./live.ts";
 
@@ -32,10 +34,26 @@ export interface NotificationRow {
 export interface Recipient {
   userId: string | null;
   locale: string | null;
+  /** customers.notify_reminders / notify_offers (GAP-036); undefined = on. */
+  notifyReminders?: boolean;
+  notifyOffers?: boolean;
+}
+
+/** Notification types the customer can switch off in the app settings. */
+const REMINDER_TYPES = new Set(["reminder", "booking_reminder", "review_reminder"]);
+const OFFER_TYPES = new Set(["offer"]);
+
+/** Whether the customer turned this kind of push off (the in-app row is kept). */
+export function optedOut(type: string, recipient: Recipient): boolean {
+  if (REMINDER_TYPES.has(type)) return recipient.notifyReminders === false;
+  if (OFFER_TYPES.has(type)) return recipient.notifyOffers === false;
+  return false;
 }
 
 export interface Deps {
   webhookSecret: string | undefined;
+  /** The customer_notifications row as stored (GAP-093); null when it does not exist. */
+  getNotification: (id: string) => Promise<NotificationRow | null>;
   getRecipient: (customerId: string) => Promise<Recipient | null>;
   getTokens: (userId: string) => Promise<string[]>;
   deleteTokens: (tokens: string[]) => Promise<void>;
@@ -129,9 +147,15 @@ export async function handleSendPush(req: Request, deps: Deps): Promise<Response
     return json(200, await sendLiveUpdate(payload.record.id, deps.live, deps.send));
   }
 
-  const row = payload?.record;
-  if (payload?.type !== "INSERT" || payload?.table !== "customer_notifications" || !row?.id || !row?.customer_id) {
+  const hint = payload?.record;
+  if (payload?.type !== "INSERT" || payload?.table !== "customer_notifications" || !hint?.id) {
     return json(200, { skipped: "not a customer_notifications insert" });
+  }
+
+  // Never trust the posted record: send what the database holds for that id.
+  const row = await deps.getNotification(hint.id);
+  if (!row?.customer_id) {
+    return json(200, { id: hint.id, skipped: "notification not found" });
   }
 
   if (!deps.send) {
@@ -142,6 +166,10 @@ export async function handleSendPush(req: Request, deps: Deps): Promise<Response
   const recipient = await deps.getRecipient(row.customer_id);
   if (!recipient?.userId) {
     return json(200, { id: row.id, skipped: "customer has no app account" });
+  }
+
+  if (optedOut(row.type, recipient)) {
+    return json(200, { id: row.id, skipped: "customer turned these notifications off" });
   }
 
   const tokens = [...new Set(await deps.getTokens(recipient.userId))];

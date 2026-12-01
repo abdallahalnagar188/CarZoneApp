@@ -6,10 +6,13 @@ class OfferModel {
   final bool platform;
   final List<String> branchIds;
   final List<String> serviceIds;
+
+  /// Service categories the offer is limited to (offer_categories); empty = all.
+  final List<String> categoryIds;
   final LocalizedText title;
   final LocalizedText description;
   final DiscountType discountType;
-  final int discountValue;
+  final num discountValue;
   final DateTime startAt;
   final DateTime endAt;
   final String status;
@@ -21,6 +24,7 @@ class OfferModel {
     required this.platform,
     required this.branchIds,
     required this.serviceIds,
+    this.categoryIds = const [],
     required this.title,
     required this.description,
     required this.discountType,
@@ -35,15 +39,26 @@ class OfferModel {
   bool isLive(DateTime now) =>
       status == 'active' && now.isAfter(startAt) && now.isBefore(endAt);
 
-  int discountFor(int price) => discountType == DiscountType.percent
-      ? (price * discountValue / 100).round()
-      : discountValue.clamp(0, price);
+  /// The amount create_order takes off [price]: a percentage is rounded to
+  /// whole units as the server does (round(price * value / 100)), a fixed
+  /// amount never goes past the price, and nothing goes below zero.
+  num discountFor(num price) {
+    final num amount = discountType == DiscountType.percent
+        ? (price * discountValue / 100).round()
+        : (discountValue < price ? discountValue : price);
+    return amount < 0 ? 0 : amount;
+  }
+
+  /// [discountValue] as people write it: 15.0 → "15", 2.75 → "2.75".
+  String get valueText => discountValue == discountValue.roundToDouble()
+      ? discountValue.round().toString()
+      : discountValue.toString();
 
   String get offerLabel => '\u2066−$badge\u2069';
 
   String get badge => discountType == DiscountType.percent
-      ? '$discountValue%'
-      : '$discountValue';
+      ? '$valueText%'
+      : valueText;
 
   factory OfferModel.fromJson(Map<String, dynamic> json) {
     final dtStr = (json['discount_type'] ?? json['discountType'])?.toString() ?? 'percent';
@@ -58,6 +73,10 @@ class OfferModel {
 
     final rawServiceIds = (json['service_ids'] ?? json['serviceIds']) as List?;
     final serviceIds = rawServiceIds?.map((e) => e.toString()).toList() ?? [];
+    final categoryIds = ((json['offer_categories'] as List?) ?? const [])
+        .map((e) => e is Map ? (e['category_id']?.toString() ?? '') : e.toString())
+        .where((id) => id.isNotEmpty)
+        .toList();
 
     final start = DateTime.tryParse(json['starts_at'] ?? json['start_at'] ?? json['startAt'] ?? '') ?? DateTime.now();
     final end = DateTime.tryParse(json['ends_at'] ?? json['end_at'] ?? json['endAt'] ?? '') ?? DateTime.now().add(const Duration(days: 7));
@@ -68,10 +87,11 @@ class OfferModel {
       platform: isPlatform,
       branchIds: branchIds,
       serviceIds: serviceIds,
+      categoryIds: categoryIds,
       title: LocalizedText.fromJson(json['title']),
       description: LocalizedText.fromJson(json['description']),
       discountType: discountType,
-      discountValue: (json['discount_value'] ?? json['discountValue'] as num?)?.toInt() ?? 0,
+      discountValue: (json['discount_value'] ?? json['discountValue']) as num? ?? 0,
       startAt: start,
       endAt: end,
       status: json['status']?.toString() ?? 'active',
@@ -85,6 +105,7 @@ class OfferModel {
     'platform': platform,
     'branch_ids': branchIds,
     'service_ids': serviceIds,
+    'offer_categories': [for (final c in categoryIds) {'category_id': c}],
     'title': title.toJson(),
     'description': description.toJson(),
     'discount_type': discountType == DiscountType.fixed ? 'fixed' : 'percent',

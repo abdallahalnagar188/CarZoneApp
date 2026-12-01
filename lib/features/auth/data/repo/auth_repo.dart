@@ -21,6 +21,9 @@ class PhoneInUseException implements Exception {}
 /// The account still has an open booking (delete_my_account).
 class ActiveBookingException implements Exception {}
 
+/// The login also belongs to a wash staff member or an admin, so it cannot be deleted from the app (GAP-061).
+class StaffAccountException implements Exception {}
+
 class AuthRepo {
   SupabaseClient get _client => SupabaseService.client;
 
@@ -70,6 +73,59 @@ class AuthRepo {
       dev.log('[AuthRepo] verifyOtp unexpected error: $e');
       return mapAuthError(e, isVerify: true);
     }
+  }
+
+  /// GAP-067: a Google/Apple account proves the phone number it claims before
+  /// the customer profile uses it. Sends a code to [e164Phone] to attach it to
+  /// the signed-in account (Supabase phone change). Returns null on success or
+  /// the error text; throws [PhoneInUseException] when another account already
+  /// owns the number.
+  Future<String?> requestPhoneChange(String e164Phone) async {
+    lastFailureWasNetwork = false;
+    try {
+      await ApiCall.write(() => _client.auth.updateUser(UserAttributes(phone: e164Phone)), tag: 'requestPhoneChange');
+      return null;
+    } on AuthException catch (e) {
+      dev.log('[AuthRepo] requestPhoneChange error: ${e.message} (code: ${e.code})');
+      if (isPhoneTaken(e)) throw PhoneInUseException();
+      return mapAuthError(e);
+    } catch (e) {
+      dev.log('[AuthRepo] requestPhoneChange unexpected error: $e');
+      return mapAuthError(e);
+    }
+  }
+
+  /// Checks the code [requestPhoneChange] sent; the account's phone is then
+  /// confirmed. Returns null on success, or an error text.
+  Future<String?> verifyPhoneChange(String e164Phone, String code) async {
+    lastFailureWasNetwork = false;
+    try {
+      await ApiCall.write(
+        () => _client.auth.verifyOTP(phone: e164Phone, token: code, type: OtpType.phoneChange),
+        tag: 'verifyPhoneChange',
+      );
+      return null;
+    } on AuthException catch (e) {
+      dev.log('[AuthRepo] verifyPhoneChange error: ${e.message}');
+      return mapAuthError(e, isVerify: true);
+    } catch (e) {
+      dev.log('[AuthRepo] verifyPhoneChange unexpected error: $e');
+      return mapAuthError(e, isVerify: true);
+    }
+  }
+
+  /// Supabase refuses a phone change to a number another account has.
+  static bool isPhoneTaken(AuthException e) {
+    final code = (e.code ?? '').toLowerCase();
+    final msg = e.message.toLowerCase();
+    return code == 'phone_exists' || (msg.contains('phone') && (msg.contains('already') || msg.contains('registered')));
+  }
+
+  /// Whether [user]'s confirmed phone is [e164Phone] (Auth stores it without "+").
+  static bool hasConfirmedPhone(User user, String e164Phone) {
+    String digits(String s) => s.replaceAll(RegExp(r'\D'), '');
+    final phone = user.phone ?? '';
+    return phone.isNotEmpty && user.phoneConfirmedAt != null && digits(phone) == digits(e164Phone);
   }
 
   /// Map raw backend exceptions (Twilio 20003, sms_send_failed, network errors)
@@ -304,7 +360,8 @@ class AuthRepo {
 
     if (idToken == null) {
       dev.log('[AuthRepo] idToken is null. Check if googleWebClientId is configured.');
-      throw const AuthException('تعذر الحصول على رمز التحقق من Google. يرجى التأكد من إضافة Web Client ID.');
+      // Logged only: the screen shows the translated login.google_failed (GAP-071).
+      throw const AuthException('Google returned no ID token; check the web client ID.');
     }
 
     // Supabase rejects the token unless the Google provider lists this
@@ -419,7 +476,8 @@ class AuthRepo {
 
   /// Permanently delete the signed-in account (customer profile, cars,
   /// favorites, reviews and the auth user) through the delete_my_account RPC.
-  /// Throws [ActiveBookingException] while a booking is still open and
+  /// Throws [ActiveBookingException] while a booking is still open, [StaffAccountException] when the login is also
+  /// a wash staff / admin account, and
   /// [ApiException] when the server could not be reached.
   Future<void> deleteAccount() async {
     try {
@@ -427,6 +485,7 @@ class AuthRepo {
     } on PostgrestException catch (e) {
       dev.log('[AuthRepo] deleteAccount refused: ${e.message}');
       if (e.message == 'active_booking') throw ActiveBookingException();
+      if (e.message == 'staff_account') throw StaffAccountException();
       rethrow;
     }
   }
