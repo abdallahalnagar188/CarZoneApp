@@ -14,8 +14,8 @@ Primary language: Arabic. Add English (U.S.) as a second localization.
 | Content rights | Does not contain third-party content |
 | Age rating | 4+ (answer "No / None" to every question) |
 | Price | Free |
-| Privacy Policy URL | https://abdallahalnagar188.github.io/CarZoneApp/privacy.html |
-| Support URL | https://abdallahalnagar188.github.io/CarZoneApp/support.html |
+| Privacy Policy URL | https://tbcmgdwzarfdgzzmmele.supabase.co/storage/v1/object/public/legal/privacy.txt |
+| Support URL | https://tbcmgdwzarfdgzzmmele.supabase.co/storage/v1/object/public/legal/support.txt |
 
 ## Arabic (primary)
 **Promotional text (170 max)**

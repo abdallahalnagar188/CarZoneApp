@@ -1,0 +1,95 @@
+﻿Wash Up Privacy Policy
+========================================
+Last updated: October 25, 2026
+
+Wash Up ("we") lets you find car washes near you and book a wash. This policy explains what data the Wash Up app collects, why, and the choices you have.
+
+Data we collect
+----------------------------------------
+• Account details: your name, mobile number and, if you sign in with Apple or Google, the email address they share with us.
+• Car details: the cars you save, such as plate number, make, model and color.
+• Bookings: the washes you book, the services, times, status and price.
+• Reviews: ratings and comments you leave for a wash.
+• Notification token: a device token so we can send you booking updates.
+
+We use your location only on your device, to show washes near you and pick your area. We do not store your location on our servers. Location access is optional; you can choose an area by hand instead.
+
+How we use it
+----------------------------------------
+• To create your account and sign you in.
+• To make and manage your bookings and send you updates about them.
+• To show the wash your name and car details when you book there.
+• To keep the service safe and fix problems.
+
+We do not sell your data, we do not use it for advertising, and we do not track you across other apps or websites.
+
+Who we share it with
+----------------------------------------
+• The car wash you book: your name, car details and booking.
+• Service providers that run the app for us: Supabase (database and sign-in), Google Firebase (push notifications), Google Maps (maps), and our SMS provider (sign-in codes). They process data only to provide their service to us.
+• Authorities, when the law requires it.
+
+Keeping and deleting your data
+----------------------------------------
+We keep your data while your account is open. You can delete your account at any time in the app: Profile → Delete account. This permanently deletes your profile, saved cars, favorites, reviews and sign-in. Washes keep the record of past bookings for their accounts, without your name or phone number.
+
+Children
+----------------------------------------
+Wash Up is not directed at children under 13, and we do not knowingly collect their data.
+
+Changes
+----------------------------------------
+If we change this policy we will update this page and the date above.
+
+Contact
+----------------------------------------
+Questions or requests: bdallhmsd807@gmail.com
+
+────────────────────────────────────────
+
+سياسة الخصوصية لتطبيق واش أب
+========================================
+آخر تحديث: ٢٥ أكتوبر ٢٠٢٦
+
+يتيح لك تطبيق واش أب إيجاد مغاسل السيارات القريبة منك وحجز الغسيل. توضح هذه السياسة البيانات التي يجمعها التطبيق وسبب جمعها والخيارات المتاحة لك.
+
+البيانات التي نجمعها
+----------------------------------------
+• بيانات الحساب: الاسم ورقم الموبايل، والبريد الإلكتروني الذي تشاركه Apple أو Google إذا سجّلت الدخول بهما.
+• بيانات السيارة: السيارات التي تحفظها مثل رقم اللوحة والماركة والموديل واللون.
+• الحجوزات: المغاسل التي تحجز لديها والخدمات والمواعيد والحالة والسعر.
+• التقييمات: التقييمات والتعليقات التي تكتبها عن المغسلة.
+• رمز الإشعارات: رمز خاص بالجهاز لإرسال تحديثات الحجز إليك.
+
+نستخدم موقعك على جهازك فقط لعرض المغاسل القريبة وتحديد منطقتك، ولا نحفظ موقعك على خوادمنا. إذن الموقع اختياري، ويمكنك اختيار المنطقة يدويًا.
+
+كيف نستخدمها
+----------------------------------------
+• لإنشاء حسابك وتسجيل دخولك.
+• لتنفيذ حجوزاتك وإدارتها وإرسال تحديثاتها.
+• لعرض اسمك وبيانات سيارتك على المغسلة التي تحجز لديها.
+• للحفاظ على أمان الخدمة وإصلاح المشكلات.
+
+لا نبيع بياناتك، ولا نستخدمها للإعلانات، ولا نتتبعك عبر التطبيقات أو المواقع الأخرى.
+
+مع من نشاركها
+----------------------------------------
+• المغسلة التي تحجز لديها: اسمك وبيانات سيارتك والحجز.
+• مزودو الخدمات الذين نشغّل التطبيق من خلالهم: Supabase (قاعدة البيانات وتسجيل الدخول)، وGoogle Firebase (الإشعارات)، وخرائط Google، ومزود الرسائل النصية (رموز التحقق). يعالجون البيانات فقط لتقديم خدمتهم لنا.
+• الجهات الرسمية عندما يفرض القانون ذلك.
+
+الاحتفاظ بالبيانات وحذفها
+----------------------------------------
+نحتفظ ببياناتك ما دام حسابك قائمًا. يمكنك حذف حسابك في أي وقت من داخل التطبيق: حسابي ← حذف الحساب. يؤدي ذلك إلى حذف ملفك وسياراتك المحفوظة والمفضلة وتقييماتك وبيانات الدخول نهائيًا. تحتفظ المغاسل بسجل الحجوزات السابقة لحساباتها بدون اسمك أو رقمك.
+
+الأطفال
+----------------------------------------
+التطبيق غير موجّه للأطفال دون ١٣ عامًا، ولا نجمع بياناتهم عن قصد.
+
+التغييرات
+----------------------------------------
+عند تغيير هذه السياسة نحدّث هذه الصفحة والتاريخ أعلاه.
+
+التواصل
+----------------------------------------
+للاستفسارات والطلبات: bdallhmsd807@gmail.com
