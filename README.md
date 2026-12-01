@@ -91,7 +91,7 @@ flutter test --exclude-tags live
 
 ## CI
 
-`.github/workflows/ci.yml` (GAP-055) runs on every pull request and on pushes to `main` / `ebrahim`:
+`.github/workflows/ci.yml` (GAP-055) runs on every pull request and on pushes to `master` / `ebrahim`:
 `flutter pub get` → `flutter analyze` → `flutter test --exclude-tags live`, with the Flutter pinned in
 `shorebird.yml` and `codemagic.yaml` (3.47.7; `test/qa/ci_flutter_version_test.dart` keeps the three equal).
 No secrets. Tests tagged `live` (`dart_test.yaml`) call the deployed Supabase project and are left out of CI;
