@@ -8,6 +8,12 @@ on:
       - '**.md'
       - '.gitignore'
       - 'docs/**'
+      # Workflow and CI config ship nothing to a phone. Without this a push that
+      # only edits a workflow looks like a Dart-only change to detect-changes
+      # below, which picks `patch` - a hot update to every installed app for code
+      # that did not change. Run this pipeline by hand (workflow_dispatch) when a
+      # change in here really needs a release or a patch.
+      - '.github/**'
   workflow_dispatch:
     inputs:
       mode:
