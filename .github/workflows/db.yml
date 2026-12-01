@@ -5,7 +5,7 @@ on:
   pull_request:
     paths: ["supabase/**", ".github/workflows/db.yml"]
   push:
-    branches: [main, ebrahim]
+    branches: [master, ebrahim]
     paths: ["supabase/**", ".github/workflows/db.yml"]
   schedule:
     - cron: "0 5 * * 1" # weekly: catches schema changes made outside this folder
