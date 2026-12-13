@@ -38,6 +38,7 @@ class MapTopBar extends StatelessWidget {
                           onTap: controller.pickArea,
                           child: Container(
                             height: 40.h,
+                            constraints: BoxConstraints(maxWidth: 170.w),
                             padding: EdgeInsets.symmetric(horizontal: 10.w),
                             decoration: BoxDecoration(
                               gradient: AppColors.primaryGradient,
@@ -48,10 +49,14 @@ class MapTopBar extends StatelessWidget {
                               children: [
                                 Icon(Iconsax.location, size: 16.sp, color: Colors.white),
                                 6.width,
-                                Obx(
-                                  () => Text(
-                                    controller.session.locationLabel,
-                                    style: theme.labelLarge?.copyWith(color: Colors.white),
+                                Flexible(
+                                  child: Obx(
+                                    () => Text(
+                                      controller.session.locationLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.labelLarge?.copyWith(color: Colors.white),
+                                    ),
                                   ),
                                 ),
                                 4.width,

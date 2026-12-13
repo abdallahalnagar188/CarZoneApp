@@ -46,14 +46,12 @@ class BookingController extends GetxController {
 
   BranchModel? get branch => _db.branch(branchId.value);
 
-  List<WashServiceModel> get primaries =>
-      _db.servicesFor(branchId.value).where((s) => s.isPrimary).toList();
+  List<WashServiceModel> get primaries => _db.servicesFor(branchId.value).where((s) => s.isPrimary).toList();
 
   List<WashServiceModel> get addons =>
       _db.servicesFor(branchId.value).where((s) => s.type == ServiceType.addon).toList();
 
-  List<VehicleModel> get vehicles =>
-      _db.vehicles.where((v) => v.customerId == _session.userId).toList();
+  List<VehicleModel> get vehicles => _db.vehicles.where((v) => v.customerId == _session.userId).toList();
 
   /// create_order's price for the current choice (quote_order, GAP-034), once
   /// loaded on the summary; the local estimate until then or without that RPC.
@@ -108,8 +106,7 @@ class BookingController extends GetxController {
   }
 
   /// Unknown hours close nothing here: the server's slots decide (GAP-016).
-  bool isClosedDay(DateTime d) =>
-      branch == null || (branch!.hoursKnown && _availability.isClosedDay(branch!, d));
+  bool isClosedDay(DateTime d) => branch == null || (branch!.hoursKnown && _availability.isClosedDay(branch!, d));
 
   Worker? _reconnect;
 
@@ -145,7 +142,20 @@ class BookingController extends GetxController {
 
   void clearDraft() => _reset(branchId.value);
 
+  /// A wash outside the customer's own country cannot be booked: the
+  /// customer is told so and the flow does not open.
+  bool _refuseOtherCountry(String branchId) {
+    final wash = _db.countryOfBranch(branchId);
+    if (_session.canBookIn(wash.code)) return false;
+    Utils.getSnakBar(
+      message: 'book.otherCountry'.trParams({'country': _db.country(_session.homeCountry).name.value}),
+      type: TosterTypes.warning,
+    );
+    return true;
+  }
+
   void start(String id, {String? serviceId, DateTime? slot}) {
+    if (_refuseOtherCountry(id)) return;
     _reset(id);
     primaryId.value = serviceId;
     if (slot != null) {
@@ -158,6 +168,7 @@ class BookingController extends GetxController {
   }
 
   void bookAgain(OrderModel order) {
+    if (_refuseOtherCountry(order.branchId)) return;
     _reset(order.branchId);
     primaryId.value = order.primary.serviceId;
     addonIds.assignAll(order.addons.map((a) => a.serviceId));
@@ -251,9 +262,8 @@ class BookingController extends GetxController {
         excludeOrderId: rescheduleOrder.value?.id,
         includeFull: false,
       );
-      final available = remote
-          .where((s) => !s.full && !BranchTimeHelper.isSlotTooSoon(s.start, b.settings.bookingLeadMin))
-          .toList();
+      final available =
+          remote.where((s) => !s.full && !BranchTimeHelper.isSlotTooSoon(s.start, b.settings.bookingLeadMin)).toList();
       slots.assignAll(available);
     } catch (e) {
       slotsError.value = ApiException.messageFor(e);
@@ -263,12 +273,12 @@ class BookingController extends GetxController {
           !slots.any((s) =>
               !s.full &&
               (s.start.isAtSameMomentAs(slot.value!) ||
-              s.start == slot.value ||
-              (s.start.year == slot.value!.year &&
-                  s.start.month == slot.value!.month &&
-                  s.start.day == slot.value!.day &&
-                  s.start.hour == slot.value!.hour &&
-                  s.start.minute == slot.value!.minute)))) {
+                  s.start == slot.value ||
+                  (s.start.year == slot.value!.year &&
+                      s.start.month == slot.value!.month &&
+                      s.start.day == slot.value!.day &&
+                      s.start.hour == slot.value!.hour &&
+                      s.start.minute == slot.value!.minute)))) {
         slot.value = null;
       }
     }
@@ -354,6 +364,8 @@ class BookingController extends GetxController {
   Future<void> confirm() async {
     final uid = _session.userId;
     if (uid == null || primaryId.value == null || vehicleId.value == null || slot.value == null) return;
+    // The customer may have crossed a border since the flow opened.
+    if (_refuseOtherCountry(branchId.value)) return;
     final b = branch;
     if (b != null && BranchTimeHelper.isSlotTooSoon(slot.value!, b.settings.bookingLeadMin)) {
       slot.value = null;
