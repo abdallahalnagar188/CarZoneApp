@@ -32,12 +32,14 @@ class ProfileHeaderCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(user.name, style: theme.titleLarge?.copyWith(color: Colors.white)),
-                4.height,
-                Text(
-                  user.phone,
-                  textDirection: TextDirection.ltr,
-                  style: theme.bodySmall?.copyWith(color: Colors.white70),
-                ),
+                if (user.phone.isNotEmpty) ...[
+                  4.height,
+                  Text(
+                    user.phone,
+                    textDirection: TextDirection.ltr,
+                    style: theme.bodySmall?.copyWith(color: Colors.white70),
+                  ),
+                ],
               ],
             ),
           ),

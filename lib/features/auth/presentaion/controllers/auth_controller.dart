@@ -399,68 +399,32 @@ class AuthController extends GetxController {
         ? _e164Phone
         : (authUser.phone ?? phone.replaceAll(' ', ''));
 
+    // The number is optional after Google/Apple: WhatsApp codes are not
+    // connected, so a number typed here is saved as is (unverified, never
+    // linked to another customer by sync_customer_profile), and none at all
+    // creates the customer without one.
     if (effectivePhone.isEmpty) {
       final input = phoneController.text.trim();
-      final parsed = PhoneHelper.parse(input, country.value);
-      if (parsed == null) {
-        phoneError.value = null;
-        Utils.getSnakBar(
-          message: 'login.bad'.trParams({'example': country.value.exampleLtr}),
-          type: TosterTypes.warning,
-        );
-        return;
+      if (input.isNotEmpty) {
+        final parsed = PhoneHelper.parse(input, country.value);
+        if (parsed == null) {
+          phoneError.value = null;
+          Utils.getSnakBar(
+            message: 'login.bad'.trParams({'example': country.value.exampleLtr}),
+            type: TosterTypes.warning,
+          );
+          return;
+        }
+        country.value = parsed.country;
+        effectivePhone = parsed.e164;
       }
-      country.value = parsed.country;
-      effectivePhone = parsed.e164;
-    }
-
-    // GAP-067: a phone the account has not confirmed by a code (a Google or
-    // Apple sign-up) is verified first, so nobody can register a stranger's
-    // number and later lose the account to its real owner.
-    if (!AuthRepo.hasConfirmedPhone(authUser, effectivePhone)) {
-      await _verifySocialPhone(effectivePhone, name);
-      return;
     }
 
     await _register(authUser, effectivePhone, name);
   }
 
-  /// Sends a code to [e164] to attach it to the Google/Apple account; the OTP
-  /// page then confirms it and [verify] creates the profile.
-  Future<void> _verifySocialPhone(String e164, String name) async {
-    final parsed = PhoneHelper.parse(e164, country.value);
-    phone = parsed?.pretty ?? e164;
-    _e164Phone = e164;
-    _pendingName = name;
-    sending.value = true;
-    String? error;
-    try {
-      error = await _repo.requestPhoneChange(e164);
-    } on PhoneInUseException {
-      phoneInUse.value = e164;
-      Utils.getSnakBar(message: 'auth.phoneInUse'.tr, type: TosterTypes.failed);
-      return;
-    } finally {
-      sending.value = false;
-    }
-    if (error != null) {
-      Utils.getSnakBar(message: error, type: TosterTypes.failed);
-      return;
-    }
-    _verifyingSocialPhone = true;
-    otpError.value = null;
-    otpController.clear();
-    _otpVerified = false;
-    _attempts = 0;
-    _startTimer(resend: 30);
-    Get.toNamed(Routes.otpRoute);
-    Utils.getSnakBar(
-      message: 'otp.sent'.trParams({'phone': '\u2066$phone\u2069'}),
-      type: TosterTypes.sucsses,
-    );
-  }
-
-  /// Creates (or links) the customer profile for a verified phone and signs in.
+  /// Creates (or links) the customer profile and signs in; [effectivePhone]
+  /// may be empty for a Google/Apple account that skipped it.
   Future<void> _register(User authUser, String effectivePhone, String name) async {
     final token = _repo.currentSessionToken;
     saving.value = true;
