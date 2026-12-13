@@ -11,6 +11,7 @@ enum CacheKeys {
   mobile,
   areaId,
   countryCode,
+  deviceCountry,
   recentSearches,
   notifReminders,
   notifOffers,

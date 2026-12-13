@@ -125,28 +125,40 @@ class _TopRow extends StatelessWidget {
       final user = controller.session.user.value;
       return Row(
         children: [
-          GestureDetector(
-            onTap: controller.pickArea,
-            child: Container(
-              padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(99),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Iconsax.location, size: 16.sp, color: Colors.white),
-                  6.width,
-                  Text(controller.session.locationLabel, style: theme.labelLarge?.copyWith(color: Colors.white)),
-                  4.width,
-                  Icon(Iconsax.arrow_down_1, size: 14.sp, color: Colors.white),
-                ],
+          Expanded(
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: GestureDetector(
+                onTap: controller.pickArea,
+                child: Container(
+                  padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Iconsax.location, size: 16.sp, color: Colors.white),
+                      6.width,
+                      Flexible(
+                        child: Text(
+                          controller.session.locationLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.labelLarge?.copyWith(color: Colors.white),
+                        ),
+                      ),
+                      4.width,
+                      Icon(Iconsax.arrow_down_1, size: 14.sp, color: Colors.white),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
-          const Spacer(),
+          12.width,
           AppIconButton(
             glass: true,
             badge: controller.unread.value,

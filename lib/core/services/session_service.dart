@@ -1,5 +1,6 @@
 import 'dart:developer' as dev;
 
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
 import 'package:geocoding/geocoding.dart';
@@ -30,6 +31,7 @@ import 'supabase_service.dart';
 class SessionService extends GetxService {
   final user = Rxn<CustomerModel>();
   final userToken = RxnString();
+
   /// The area picked (or found near the customer); empty to browse around the
   /// position, or the country's centre, with no area.
   final areaId = ''.obs;
@@ -38,8 +40,14 @@ class SessionService extends GetxService {
   /// customer's phone number, in that order.
   final countryCode = 'EG'.obs;
 
-  /// The town the location is in, shown when no area of ours is near it.
+  /// The device's address (district and street), shown in the header while
+  /// browsing around the real position.
   final placeName = RxnString();
+
+  /// The country the device is really in, from its position; null until
+  /// located. Area and country picks never change it, so a customer cannot
+  /// book in another country by picking it (see [canBookIn]).
+  final deviceCountry = RxnString();
 
   /// Real device position; null until located or after a manual area pick.
   final position = Rxn<Position>();
@@ -67,8 +75,14 @@ class SessionService extends GetxService {
 
   double get lng => position.value?.longitude ?? area?.lng ?? country.lng;
 
-  /// What the header shows: the area, else the town, else the country.
-  String get locationLabel => area?.name.value ?? placeName.value ?? country.name.value;
+  /// What the header shows: the real address, else the area, else the country.
+  String get locationLabel => placeName.value ?? area?.name.value ?? country.name.value;
+
+  /// The customer's own country: where the device is, else the country browsed.
+  String get homeCountry => deviceCountry.value ?? countryCode.value;
+
+  /// Bookings stay inside the customer's own country.
+  bool canBookIn(String branchCountry) => branchCountry == homeCountry;
 
   SessionService init() {
     ensureValidSession();
@@ -143,6 +157,8 @@ class SessionService extends GetxService {
       if (user.value == null && SupabaseService.client.auth.currentUser != null) refreshProfile();
     });
 
+    final cachedDevice = CacheController().getter(key: CacheKeys.deviceCountry);
+    if (cachedDevice is String && cachedDevice.isNotEmpty) deviceCountry.value = cachedDevice;
     final cachedArea = CacheController().getter(key: CacheKeys.areaId);
     if (cachedArea is String) areaId.value = cachedArea;
     final cachedCountry = CacheController().getter(key: CacheKeys.countryCode);
@@ -410,7 +426,7 @@ class SessionService extends GetxService {
   }
 
   /// Uses the device's real location: its country, and our nearest area when
-  /// one is close enough; otherwise the town's name.
+  /// one is close enough, and the district and street for the header.
   Future<bool> locate({bool request = true}) async {
     final pos = await LocationService.current(request: request);
     if (pos == null) return false;
@@ -428,14 +444,12 @@ class SessionService extends GetxService {
     if (pos == null) return;
 
     String? iso;
-    String? town;
+    String? address;
     try {
       await setLocaleIdentifier(FormatHelper.isAr ? 'ar' : 'en');
       final marks = await placemarkFromCoordinates(pos.latitude, pos.longitude);
-      final m = marks.firstOrNull;
-      iso = m?.isoCountryCode?.toUpperCase();
-      town = [m?.locality, m?.subAdministrativeArea, m?.administrativeArea]
-          .firstWhereOrNull((x) => x != null && x.trim().isNotEmpty);
+      iso = marks.map((m) => m.isoCountryCode).where(_named).firstOrNull?.toUpperCase();
+      address = addressOf(marks, ar: FormatHelper.isAr);
     } catch (e) {
       dev.log('[SessionService] reverse geocoding failed: $e');
     }
@@ -447,14 +461,43 @@ class SessionService extends GetxService {
     final nearest = placed.firstOrNull;
     final near = nearest != null && km(nearest.lat, nearest.lng) <= _areaRadiusKm;
 
-    // Without the geocoder: our nearest area's country, else the nearest country centre.
-    iso ??= near
-        ? nearest.countryCode
-        : (_db.countries.toList()..sort((a, b) => km(a.lat, a.lng).compareTo(km(b.lat, b.lng)))).firstOrNull?.code;
+    // Only the geocoder or one of our areas nearby tells the real country; a
+    // guess from the nearest country centre is not enough to refuse a booking.
+    final real = iso ?? (near ? nearest.countryCode : null);
+    if (real != null) {
+      deviceCountry.value = real;
+      await CacheController().setter(key: CacheKeys.deviceCountry, value: real);
+    }
+
+    // Without the geocoder: the nearest country centre.
+    iso = real ??
+        (_db.countries.toList()..sort((a, b) => km(a.lat, a.lng).compareTo(km(b.lat, b.lng)))).firstOrNull?.code;
 
     if (iso != null) await _saveCountry(iso);
     await _saveArea(near ? nearest.id : '');
-    placeName.value = near ? null : town;
+    placeName.value = address;
+  }
+
+  static bool _named(String? x) => x != null && x.trim().isNotEmpty;
+
+  /// A plus code ("8GX5+2C") or "Unnamed Road" is not a name to show.
+  static bool _readable(String? x) =>
+      _named(x) &&
+      !x!.contains('+') &&
+      !RegExp(r'unnamed', caseSensitive: false).hasMatch(x) &&
+      !RegExp(r'^\d+$').hasMatch(x.trim());
+
+  /// "District, street" from the geocoder's placemarks, e.g. "المعادي، شارع 9".
+  @visibleForTesting
+  static String? addressOf(List<Placemark> marks, {required bool ar}) {
+    String? first(String? Function(Placemark) f) => marks.map(f).where(_readable).firstOrNull?.trim();
+    final region = first((m) => m.subLocality) ??
+        first((m) => m.locality) ??
+        first((m) => m.subAdministrativeArea) ??
+        first((m) => m.administrativeArea);
+    final street = first((m) => m.thoroughfare) ?? first((m) => m.street);
+    final parts = <String>[if (region != null) region, if (street != null && street != region) street];
+    return parts.isEmpty ? null : parts.join(ar ? '، ' : ', ');
   }
 
   void rememberReturn(String route, {dynamic arguments, void Function()? action}) {

@@ -38,7 +38,9 @@ class ProfileSetupPage extends StatelessWidget {
             ),
             18.height,
           ],
-          if (controller.phone.isEmpty) const PhoneInput(),
+          // Only a Google/Apple account gets here without a number, and for it
+          // the number is optional.
+          if (controller.phone.isEmpty) const PhoneInput(optional: true),
           28.height,
           Obx(
             () => AppButton(

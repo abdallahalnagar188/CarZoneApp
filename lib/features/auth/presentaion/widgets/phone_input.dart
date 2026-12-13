@@ -10,7 +10,10 @@ import '../controllers/auth_controller.dart';
 import 'country_picker.dart';
 
 class PhoneInput extends StatefulWidget {
-  const PhoneInput({super.key});
+  const PhoneInput({super.key, this.optional = false});
+
+  /// Labels the field optional (profile setup after Google/Apple).
+  final bool optional;
 
   @override
   State<PhoneInput> createState() => _PhoneInputState();
@@ -52,7 +55,7 @@ class _PhoneInputState extends State<PhoneInput> {
             Icon(Iconsax.mobile, size: 18.sp, color: AppColors.primary),
             8.width,
             Text(
-              'login.phone'.tr,
+              (widget.optional ? 'login.phoneOptional' : 'login.phone').tr,
               style: theme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
                 color: AppColors.ink900,
