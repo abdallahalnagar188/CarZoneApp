@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:developer' as dev;
 
 import 'package:get/get.dart';
@@ -6,6 +7,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../commons/models/localized_text.dart';
 import '../../commons/models/order_model.dart';
 import '../../commons/models/review_model.dart';
+import '../backend/backend.dart';
+import '../backend/backend_client.dart';
 import '../enums/enums.dart';
 import '../network/api_call.dart';
 import 'availability_service.dart';
@@ -45,9 +48,18 @@ class OrderService {
   /// the booking. Slot errors become [SlotTakenException], the rest [BookingException];
   /// a lost connection or timeout is an [ApiException] (never retried: the
   /// booking may already exist).
-  Future<Map<String, dynamic>> _rpc(String fn, Map<String, dynamic> params) async {
+  ///
+  /// [backend] is the same request on the new backend, which refuses with the same names.
+  Future<Map<String, dynamic>> _rpc(
+    String fn,
+    Map<String, dynamic> params, {
+    required Future<dynamic> Function() backend,
+  }) async {
     try {
-      final res = await ApiCall.write(() => SupabaseService.client.rpc(fn, params: params), tag: fn);
+      final res = await ApiCall.write<dynamic>(
+        () => Backend.on ? backend() : SupabaseService.client.rpc(fn, params: params),
+        tag: fn,
+      );
       return Map<String, dynamic>.from(res as Map);
     } on PostgrestException catch (e) {
       dev.log('[OrderService] $fn refused: ${e.code} ${e.message}');
@@ -73,6 +85,16 @@ class OrderService {
     _db.orders.refresh();
   }
 
+  /// The booking last sent to the backend and its key. Sending the same booking again after a lost answer uses the same
+  /// key, so the server returns the booking it already made instead of making a second one.
+  static ({String booking, String key})? _attempt;
+
+  static Future<dynamic> _book(Map<String, dynamic> booking) {
+    final text = jsonEncode(booking);
+    if (_attempt?.booking != text) _attempt = (booking: text, key: newKey());
+    return Backend.api.post('/customer/orders', body: booking, key: _attempt!.key);
+  }
+
   Future<OrderModel> create({
     required String branchId,
     required String primaryId,
@@ -86,7 +108,14 @@ class OrderService {
       'p_primary_service_id': primaryId,
       'p_scheduled_at': AvailabilityService.toUtcIsoString(slot),
       'p_addon_service_ids': addonIds,
-    });
+    }, backend: () => _book({
+      'branch_id': branchId,
+      'service_id': primaryId,
+      'addon_ids': addonIds,
+      'vehicle_id': vehicleId,
+      'scheduled_at': AvailabilityService.toUtcIsoString(slot),
+    }));
+    _attempt = null;
     final order = OrderModel.fromJson(json);
     _db.upsertOrders([order]);
     // The "created" notification comes from the orders trigger on the server.
@@ -101,8 +130,10 @@ class OrderService {
     final text = note.trim();
     if (text.isEmpty) return true;
     try {
-      await ApiCall.write(
-        () => SupabaseService.client.rpc('add_customer_order_note', params: {'p_order_id': orderId, 'p_note': text}),
+      await ApiCall.write<dynamic>(
+        () => Backend.on
+            ? Backend.api.post('/customer/orders/$orderId/notes', body: {'text': text})
+            : SupabaseService.client.rpc('add_customer_order_note', params: {'p_order_id': orderId, 'p_note': text}),
         tag: 'add_customer_order_note',
       );
       return true;
@@ -119,8 +150,14 @@ class OrderService {
   }
 
   Future<void> cancel(OrderModel order, String reason) async {
-    final json = await _rpc('cancel_order', {'p_order_id': order.id, 'p_reason': reason});
+    final json = await _rpc(
+      'cancel_order',
+      {'p_order_id': order.id, 'p_reason': reason},
+      backend: () => Backend.api.post('/customer/orders/${order.id}/cancel', body: {'reason': reason}),
+    );
     _applyServerState(order, json);
+    // The same booking may be made again from here on.
+    _attempt = null;
     order.lateCancel = json['late_cancel'] == true;
     // The "cancelled" notification comes from the orders trigger on the server.
   }
@@ -129,7 +166,9 @@ class OrderService {
     final json = await _rpc('reschedule_order', {
       'p_order_id': order.id,
       'p_scheduled_at': AvailabilityService.toUtcIsoString(slot),
-    });
+    }, backend: () => Backend.api.post('/customer/orders/${order.id}/reschedule', body: {
+      'scheduled_at': AvailabilityService.toUtcIsoString(slot),
+    }));
     _applyServerState(order, json);
     order.timeline.add(TimelineEntry('rescheduled', DateTime.now()));
   }
@@ -138,8 +177,8 @@ class OrderService {
   Future<void> review(OrderModel order, int stars, List<String> tags, String comment) async {
     final customer = _db.customerById(order.customerId);
     final branch = _db.branch(order.branchId);
-    final rev = ReviewModel(
-      id: 'rv_${DateTime.now().microsecondsSinceEpoch}',
+    ReviewModel build(String id) => ReviewModel(
+      id: id,
       orderId: order.id,
       customerName: customer?.name ?? '',
       branchId: order.branchId,
@@ -153,8 +192,8 @@ class OrderService {
       tags: tags,
       createdAt: DateTime.now(),
     );
-    await _db.saveReview(rev);
-    _db.reviews.insert(0, rev);
+    final id = await _db.saveReview(build('rv_${DateTime.now().microsecondsSinceEpoch}'));
+    _db.reviews.insert(0, build(id));
   }
 
   Future<String> report(OrderModel order, String category, String description) async {

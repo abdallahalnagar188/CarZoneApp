@@ -14,6 +14,7 @@ import '../../../../core/helpers/format_helper.dart';
 import '../../../../core/helpers/route_argument_stack.dart';
 import '../../../../core/network/api_call.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/backend/backend.dart';
 import '../../../../core/services/availability_service.dart';
 import '../../../../core/services/washup_db_service.dart';
 import '../../../../core/services/connectivity_service.dart';
@@ -226,8 +227,10 @@ class WashDetailsController extends GetxController with RouteArgumentStack {
 
   void _recordShareAnalytics() {
     final session = Get.find<SessionService>();
-    ApiCall.write(
-      () => SupabaseService.client.from('branch_shares').insert({
+    ApiCall.write<dynamic>(
+      () => Backend.on ? Backend.api.post('/customer/branches/$branchId/shares', signedIn: false, body: {
+        'platform': 'native_share',
+      }) : SupabaseService.client.from('branch_shares').insert({
         'branch_id': branchId,
         'user_id': session.userId,
         'platform': 'native_share',

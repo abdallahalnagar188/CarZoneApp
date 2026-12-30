@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'binding/app_binding.dart';
 import 'commons/widgets/connectivity/offline_banner.dart';
 import 'commons/styles/themes/app_theme.dart';
+import 'core/backend/gate_screen.dart';
 import 'core/local/app_translation.dart';
 import 'core/local/lang_controller.dart';
 import 'core/local/theme_controller.dart';
@@ -42,7 +43,7 @@ class MyApp extends StatelessWidget {
               ResponsiveHelper.configureClampedScreenUtil(context);
               return AnnotatedRegion<SystemUiOverlayStyle>(
                 value: SystemUi.adaptive,
-                child: OfflineBanner(child: child ?? const SizedBox.shrink()),
+                child: GateOverlay(child: OfflineBanner(child: child ?? const SizedBox.shrink())),
               );
             },
           ),

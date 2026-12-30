@@ -5,6 +5,7 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
+import '../backend/backend.dart';
 import '../constance/supabase_constants.dart';
 import '../routing/app_routes.dart';
 import 'app_ready_gate.dart';
@@ -27,7 +28,8 @@ class DeepLinkService extends GetxService {
   /// stage by default — see `env/README.md`).
   static const String supabaseShareBaseUrl = SupabaseConstants.shareBaseUrl;
 
-  static String buildShareUrl(String branchId) => '$supabaseShareBaseUrl?id=$branchId';
+  static String buildShareUrl(String branchId) =>
+      Backend.on ? '${Backend.maybe!.address}/s/$branchId' : '$supabaseShareBaseUrl?id=$branchId';
 
   static String buildAppSchemeUrl(String branchId) => 'washup://wash?id=$branchId';
 
@@ -109,6 +111,7 @@ class DeepLinkService extends GetxService {
   /// - washup://branch/br_oasis_nasr
   /// - https://.../share-wash?id=br_oasis_nasr
   /// - https://.../wash/br_oasis_nasr
+  /// - https://.../s/br_oasis_nasr
   String? extractBranchId(Uri uri) {
     // 1. Check query parameter `id`
     final queryId = uri.queryParameters['id'];
@@ -127,7 +130,7 @@ class DeepLinkService extends GetxService {
       }
     }
 
-    if (path.contains('/wash/') || path.contains('/branch/')) {
+    if (path.contains('/wash/') || path.contains('/branch/') || path.startsWith('/s/')) {
       final segments = uri.pathSegments;
       if (segments.isNotEmpty) {
         return segments.last;

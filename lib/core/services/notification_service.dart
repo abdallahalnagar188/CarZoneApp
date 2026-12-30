@@ -9,6 +9,8 @@ import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent;
 
 import '../../commons/models/localized_text.dart';
+import '../backend/app_auth.dart';
+import '../backend/backend.dart';
 import '../constance/app_colors.dart';
 import '../../commons/models/notification_model.dart';
 import '../routing/app_routes.dart';
@@ -81,9 +83,9 @@ class NotificationService extends GetxService {
     // The token is saved through WashUpDbService, which AppBinding registers
     // with the first frame; init() runs before that.
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => syncIfNeeded(SupabaseService.client.auth.currentUser?.id),
+      (_) => syncIfNeeded(AppAuth.user?.id),
     );
-    SupabaseService.client.auth.onAuthStateChange.listen((state) {
+    AppAuth.changes.listen((state) {
       if (state.event == AuthChangeEvent.signedOut) {
         _tokenSyncedFor = null;
       } else {
@@ -199,14 +201,14 @@ class NotificationService extends GetxService {
   String? _savedToken;
 
   Future<void> syncToken() async {
-    if (_syncingToken || SupabaseService.client.auth.currentUser == null) return;
+    if (_syncingToken || AppAuth.user == null) return;
     _syncingToken = true;
     try {
       final token = await deviceToken();
       if (token != null) {
         dev.log('[NotificationService] FCM Token: $token');
         if (await _saveTokenToDb(token)) {
-          _tokenSyncedFor = SupabaseService.client.auth.currentUser?.id;
+          _tokenSyncedFor = AppAuth.user?.id;
         }
       }
     } catch (e) {
@@ -246,7 +248,7 @@ class NotificationService extends GetxService {
     final db = Get.find<WashUpDbService>();
     final session = Get.isRegistered<SessionService>() ? Get.find<SessionService>() : null;
     // push_devices is keyed by the auth user; the customer id only updates the local cache.
-    final userId = session?.userId ?? SupabaseService.client.auth.currentUser?.id;
+    final userId = session?.userId ?? AppAuth.user?.id;
     if (userId == null || userId.isEmpty) return false;
     await db.updateCustomerToken(userId, token);
     _savedToken = token;
@@ -258,12 +260,16 @@ class NotificationService extends GetxService {
   /// Best effort and time-boxed, so an offline sign-out is not held up; the
   /// next account to sign in on this device takes the token over anyway.
   Future<void> unregisterDevice() async {
-    final userId = SupabaseService.client.auth.currentUser?.id;
+    final userId = AppAuth.user?.id;
     try {
       if (userId == null) return;
       // ignore: deprecated_member_use
       final token = _savedToken ?? await FirebaseMessaging.instance.getToken().timeout(const Duration(seconds: 3));
       if (token == null) return;
+      if (Backend.on) {
+        await Backend.api.post('/customer/push/unregister', body: {'token': token}).timeout(const Duration(seconds: 5));
+        return;
+      }
       await SupabaseService.client
           .from('push_devices')
           .delete()

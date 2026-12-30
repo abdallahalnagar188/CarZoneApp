@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../commons/models/customer_model.dart';
+import '../../../../core/backend/backend.dart';
 import '../../../../core/enums/enums.dart';
 import '../../../../core/helpers/auth_guard.dart';
 import '../../../../core/helpers/phone_helper.dart';
@@ -223,13 +224,16 @@ class AuthController extends GetxController {
     otpError.value = null;
     otpController.clear();
     _otpVerified = false;
-    _startTimer(resend: 30);
+    _startTimer(resend: _resendAfter);
     Get.toNamed(Routes.otpRoute);
     Utils.getSnakBar(
       message: 'otp.sent'.trParams({'phone': '\u2066$phone\u2069'}),
       type: TosterTypes.sucsses,
     );
   }
+
+  /// The backend sends one code a minute to a number.
+  static int get _resendAfter => Backend.on ? 60 : 30;
 
   void _startTimer({int resend = 0, int lock = 0}) {
     if (resend > 0) resendIn.value = resend;
@@ -258,7 +262,7 @@ class AuthController extends GetxController {
       return;
     }
     _otpVerified = false;
-    _startTimer(resend: 30);
+    _startTimer(resend: _resendAfter);
     Utils.getSnakBar(
       message: 'otp.sent'.trParams({'phone': '\u2066$phone\u2069'}),
       type: TosterTypes.sucsses,
@@ -380,6 +384,13 @@ class AuthController extends GetxController {
       return;
     }
 
+    // Back from the code page without the code: what the number field says now counts, and it may be empty.
+    if (_verifyingSocialPhone) {
+      _verifyingSocialPhone = false;
+      _e164Phone = '';
+      phone = '';
+    }
+
     var name = nameController.text.trim();
     if (signedInWithApple && name.length < 2) {
       // Read here, not on navigation: SessionService can open this page before
@@ -420,7 +431,42 @@ class AuthController extends GetxController {
       }
     }
 
+    // The backend keeps only a number its owner confirmed. It can send codes, so one typed here is confirmed first;
+    // leaving the field empty still finishes the profile without a number.
+    if (Backend.on && effectivePhone.isNotEmpty && !AuthRepo.hasConfirmedPhone(authUser, effectivePhone)) {
+      await _confirmPhone(effectivePhone, name);
+      return;
+    }
+
     await _register(authUser, effectivePhone, name);
+  }
+
+  /// Sends a code to [e164]; the OTP page confirms it and [verify] then creates the profile.
+  Future<void> _confirmPhone(String e164, String name) async {
+    phone = PhoneHelper.parse(e164, country.value)?.pretty ?? e164;
+    sending.value = true;
+    String? error;
+    try {
+      error = await _repo.requestPhoneChange(e164);
+    } on PhoneInUseException {
+      phoneInUse.value = e164;
+      error = 'auth.phoneInUse'.tr;
+    } finally {
+      sending.value = false;
+    }
+    if (error != null) {
+      phone = '';
+      Utils.getSnakBar(message: error, type: TosterTypes.failed);
+      return;
+    }
+    _e164Phone = e164;
+    _pendingName = name;
+    _verifyingSocialPhone = true;
+    _otpVerified = false;
+    _attempts = 0;
+    otpController.clear();
+    _startTimer(resend: _resendAfter);
+    Get.toNamed(Routes.otpRoute);
   }
 
   /// Creates (or links) the customer profile and signs in; [effectivePhone]

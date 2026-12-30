@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../commons/models/offer_model.dart';
 import '../../commons/models/order_model.dart';
 import '../../commons/models/wash_service_model.dart';
+import '../backend/backend.dart';
 import '../network/api_call.dart';
 import 'supabase_service.dart';
 import 'washup_db_service.dart';
@@ -73,8 +74,12 @@ class PricingService {
   }) async {
     final local = quote(branchId: branchId, primaryId: primaryId, addonIds: addonIds);
     try {
-      final res = await ApiCall.read(
-        () => SupabaseService.client.rpc('quote_order', params: {
+      final res = await ApiCall.read<dynamic>(
+        () => Backend.on ? Backend.api.post('/customer/quotes', signedIn: false, body: {
+          'branch_id': branchId,
+          'service_id': primaryId,
+          'addon_ids': addonIds,
+        }) : SupabaseService.client.rpc('quote_order', params: {
           'p_branch_id': branchId,
           'p_primary_service_id': primaryId,
           'p_addon_service_ids': addonIds,

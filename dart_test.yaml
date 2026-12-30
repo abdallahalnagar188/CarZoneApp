@@ -5,3 +5,6 @@ tags:
   # never calls production and never fails on what the live data happens to hold.
   # Run only them: flutter test --tags live
   live:
+  # Drives the app's services against a running WashUp backend with demo data. Skips itself unless the run names one:
+  # flutter test --tags backend --dart-define=TEST_API=http://127.0.0.1:4000 (see clients/README.md in washup-backend).
+  backend:

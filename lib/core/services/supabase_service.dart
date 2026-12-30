@@ -25,6 +25,15 @@ class SupabaseService {
     }
   }
 
+  /// This phone moved to the backend while the app was open: nothing of Supabase may run any more.
+  static Future<void> stop() async {
+    try {
+      await Supabase.instance.dispose();
+    } catch (e) {
+      log('Supabase stop error: $e');
+    }
+  }
+
   static Future<bool> healthCheck() async {
     try {
       final rows = await ApiCall.read(() => client.from(ApiEndPoints.appHealth).select().limit(1), retries: 0);

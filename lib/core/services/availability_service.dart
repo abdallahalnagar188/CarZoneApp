@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../commons/models/branch_model.dart';
 import '../enums/enums.dart';
 import '../helpers/format_helper.dart';
+import '../backend/backend.dart';
 import '../network/api_call.dart';
 import 'washup_db_service.dart';
 import 'supabase_service.dart';
@@ -213,7 +214,15 @@ class AvailabilityService {
       Future<dynamic> slotsRpc(Map<String, dynamic> p) =>
           ApiCall.read(() => SupabaseService.client.rpc('get_branch_slots', params: p), tag: 'get_branch_slots');
       dynamic res;
-      if (includeFull) {
+      if (Backend.on) {
+        // The backend lists only times that can be booked; for a move it leaves out the order itself.
+        res = await ApiCall.read(
+          () => excludeOrderId != null
+              ? Backend.api.get('/customer/orders/$excludeOrderId/slots', {'date': dateStr})
+              : Backend.api.open('/customer/branches/${branch.id}/slots', {'date': dateStr, 'duration': durationMin}),
+          tag: 'slots',
+        );
+      } else if (includeFull) {
         try {
           res = await slotsRpc({...params, 'p_include_full': true});
         } on PostgrestException catch (e) {

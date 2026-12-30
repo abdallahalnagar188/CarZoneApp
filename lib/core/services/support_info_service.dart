@@ -2,6 +2,7 @@ import 'dart:developer' as dev;
 
 import 'package:get/get.dart';
 
+import '../backend/backend.dart';
 import '../network/api_call.dart';
 import 'supabase_service.dart';
 
@@ -40,6 +41,10 @@ class SupportInfo {
 
   static Future<SupportInfo> load() async {
     try {
+      if (Backend.on) {
+        final home = await ApiCall.read(() => Backend.api.open('/customer/home'), tag: 'support info');
+        return SupportInfo.fromJson(Map<String, dynamic>.from(home['support'] as Map));
+      }
       final res = await ApiCall.read(
         () => SupabaseService.client.rpc('get_support_info'),
         tag: 'get_support_info',

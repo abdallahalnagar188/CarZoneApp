@@ -16,6 +16,9 @@ import '../../commons/models/order_model.dart';
 import '../../commons/models/review_model.dart';
 import '../../commons/models/vehicle_model.dart';
 import '../../commons/models/wash_service_model.dart';
+import '../backend/app_auth.dart';
+import '../backend/backend.dart';
+import '../backend/backend_client.dart';
 import '../network/api_call.dart';
 import 'connectivity_service.dart';
 import 'notification_service.dart';
@@ -90,6 +93,16 @@ class WashUpDbService extends GetxService {
         branches.add(b);
       }
     }
+  }
+
+  /// The branches of a backend reply. Each row carries its hours, amenities and photos, and the services it lists.
+  List<BranchModel> _backendBranches(dynamic rows) {
+    final list = _rows(rows, BranchModel.fromJson);
+    upsertBranches(list);
+    upsertServices([
+      for (final r in rows as List) ..._rows((r as Map)['services'] ?? const [], WashServiceModel.fromJson),
+    ]);
+    return list;
   }
 
   /// Runs a branches query embedding the related tables (hours, amenities,
@@ -271,12 +284,11 @@ class WashUpDbService extends GetxService {
       isSyncing.value = true;
       hasError.value = false;
       errorMessage.value = '';
-      final client = SupabaseService.client;
 
-      final catalogResults = await Future.wait<dynamic>([
-        ApiCall.read(() => client.from('areas').select().eq('active', true).order('sort_order'), tag: 'areas'),
-        ApiCall.read(() => client.from('countries').select().eq('active', true).order('sort_order'), tag: 'countries'),
-        ApiCall.read(() => client.from('service_categories').select('id, name').order('id'), tag: 'categories'),
+      final catalogResults = Backend.on ? await _backendCatalog() : await Future.wait<dynamic>([
+        ApiCall.read(() => SupabaseService.client.from('areas').select().eq('active', true).order('sort_order'), tag: 'areas'),
+        ApiCall.read(() => SupabaseService.client.from('countries').select().eq('active', true).order('sort_order'), tag: 'countries'),
+        ApiCall.read(() => SupabaseService.client.from('service_categories').select('id, name').order('id'), tag: 'categories'),
         _fetchOffers(),
       ]);
 
@@ -289,13 +301,14 @@ class WashUpDbService extends GetxService {
       offers.assignAll(_rows(catalogResults[3], OfferModel.fromJson));
 
       // The nearest washes in the customer's country; any 20 before a position is known.
-      final from = origin?.call();
+      final from = origin?.call() ??
+          (Backend.on ? (lat: CountryModel.egypt.lat, lng: CountryModel.egypt.lng, country: CountryModel.egypt.code) : null);
       if (from != null) {
         await discover(lat: from.lat, lng: from.lng, country: from.country, limit: 20, throwOnError: true);
       } else {
         final res = await _withRelated(
           (related) => ApiCall.read(
-            () => client.from('branches').select('*, $related').eq('active', true).limit(20),
+            () => SupabaseService.client.from('branches').select('*, $related').eq('active', true).limit(20),
             tag: 'home branches',
           ),
         );
@@ -305,12 +318,14 @@ class WashUpDbService extends GetxService {
       }
 
       // Authenticated user active order lookup only
-      final currentUser = client.auth.currentUser;
+      final currentUser = AppAuth.user;
       if (currentUser != null) {
         try {
           String? customerId;
-          final custRes = await ApiCall.read(
-            () => client.from('customers').select().eq('user_id', currentUser.id).limit(1),
+          final List custRes = await ApiCall.read<List>(
+            () => Backend.on
+                ? _backendCustomer()
+                : SupabaseService.client.from('customers').select().eq('user_id', currentUser.id).limit(1),
             tag: 'home customer',
           );
           if (custRes.isNotEmpty) {
@@ -324,9 +339,11 @@ class WashUpDbService extends GetxService {
             customerId = cust.id;
             fetchVehicles(cust.id);
           }
+          // Signed in without a finished profile: there is nothing of theirs to read yet.
+          if (Backend.on && customerId == null) return isSynced.value = true;
           final lookupId = customerId ?? currentUser.id;
-          final orderRes = await ApiCall.read(
-            () => client
+          final List orderRes = await ApiCall.read<List>(
+            () => Backend.on ? _backendOrders(limit: 5) : SupabaseService.client
                 .from('orders')
                 .select('*, order_items(*), order_events(*)')
                 .eq('customer_id', lookupId)
@@ -357,6 +374,25 @@ class WashUpDbService extends GetxService {
     } finally {
       isSyncing.value = false;
     }
+  }
+
+  /// Areas, countries, service categories and offers, in the order [_fetchHomeData] reads them.
+  static Future<List<dynamic>> _backendCatalog() async {
+    final home = await ApiCall.read(() => Backend.api.open('/customer/home'), tag: 'home');
+    return [home['areas'], home['countries'], home['service_categories'], home['offers']];
+  }
+
+  /// The signed-in customer's row, or nothing before the profile is finished.
+  static Future<List<dynamic>> _backendCustomer() async {
+    final row = await Backend.api.get('/customer/me');
+    return [if (row != null) row];
+  }
+
+  /// One page of the customer's orders; their branches are cached with them.
+  Future<List<dynamic>> _backendOrders({required int limit, int offset = 0}) async {
+    final page = await Backend.api.get('/customer/orders', {'limit': limit, 'offset': offset});
+    _backendBranches(page['branches']);
+    return page['orders'] as List;
   }
 
   /// Live offers with their branches and, where the database lets the app read
@@ -393,6 +429,27 @@ class WashUpDbService extends GetxService {
     bool throwOnError = false,
   }) async {
     try {
+      if (Backend.on) {
+        final text = query?.trim() ?? '';
+        final page = await ApiCall.read(
+          () => Backend.api.open('/customer/branches', {
+            'lat': lat,
+            'lng': lng,
+            'country': country,
+            'category': category,
+            'query': text.isEmpty ? null : text,
+            'max_km': maxKm,
+            'limit': limit,
+            'offset': offset,
+          }),
+          tag: 'discover branches',
+        );
+        final rows = page['branches'] as List;
+        return [
+          for (final (i, b) in _backendBranches(rows).indexed)
+            (branch: b, km: (rows[i]['km'] as num).toDouble(), fromPrice: rows[i]['from_price'] as num?),
+        ];
+      }
       final res = await ApiCall.read(
         () => SupabaseService.client.rpc('discover_branches', params: {
           'p_lat': lat,
@@ -449,6 +506,17 @@ class WashUpDbService extends GetxService {
   /// On failure returns the cached branch (if any), or rethrows with [throwOnError].
   Future<BranchModel?> fetchBranchDetails(String branchId, {bool throwOnError = false}) async {
     try {
+      if (Backend.on) {
+        final [row, latest] = await Future.wait<dynamic>([
+          ApiCall.read(() => Backend.api.open('/customer/branches/$branchId'), tag: 'branch'),
+          ApiCall.read(() => Backend.api.open('/customer/branches/$branchId/reviews', {'limit': 25}), tag: 'branch reviews'),
+        ]);
+        // Only what is offered now is listed: a service switched off meanwhile must go.
+        services.removeWhere((s) => s.branchId == branchId);
+        _backendBranches([row]);
+        upsertReviews(_rows(latest, ReviewModel.fromJson));
+        return branch(branchId);
+      }
       final client = SupabaseService.client;
       final results = await Future.wait<dynamic>([
         _withRelated(
@@ -479,6 +547,7 @@ class WashUpDbService extends GetxService {
       return branch(branchId);
     } catch (e) {
       dev.log('[WashUpDbService] fetchBranchDetails error: $e');
+      if (e is BackendRefusal && e.status == 404) return branch(branchId);
       if (throwOnError) rethrow;
       return branch(branchId);
     }
@@ -499,8 +568,8 @@ class WashUpDbService extends GetxService {
       final from = page * pageSize;
       final to = from + pageSize - 1;
 
-      final res = await ApiCall.read(
-        () => SupabaseService.client
+      final res = await ApiCall.read<List>(
+        () => Backend.on ? _backendOrders(limit: pageSize, offset: from) : SupabaseService.client
             .from('orders')
             .select('*, order_items(*), order_events(*)')
             .eq('customer_id', effectiveCustId)
@@ -528,6 +597,11 @@ class WashUpDbService extends GetxService {
   /// Load favorites for specific user from Supabase.
   Future<void> loadFavorites(String userId) async {
     try {
+      if (Backend.on) {
+        final rows = await ApiCall.read(() => Backend.api.get('/customer/favorites'), tag: 'favorites');
+        favorites.assignAll(_backendBranches(rows).map((b) => b.id));
+        return;
+      }
       final effectiveCustId = _customerIdFor(userId);
       final res = await ApiCall.read(
         () => SupabaseService.client.from('customer_favorites').select('branch_id').eq('customer_id', effectiveCustId),
@@ -544,8 +618,8 @@ class WashUpDbService extends GetxService {
   Future<List<VehicleModel>> fetchVehicles(String userId) async {
     try {
       final effectiveCustId = _customerIdFor(userId);
-      final res = await ApiCall.read(
-        () => SupabaseService.client
+      final res = await ApiCall.read<dynamic>(
+        () => Backend.on ? Backend.api.get('/customer/vehicles') : SupabaseService.client
             .from('vehicles')
             .select()
             .eq('customer_id', effectiveCustId)
@@ -567,7 +641,6 @@ class WashUpDbService extends GetxService {
   /// and is undone when the server call fails; returns whether it was saved.
   Future<bool> toggleFavorite(String branchId, String userId) async {
     final effectiveCustId = _customerIdFor(userId);
-    final client = SupabaseService.client;
     final removing = favorites.contains(branchId);
 
     if (removing) {
@@ -577,13 +650,19 @@ class WashUpDbService extends GetxService {
     }
     try {
       if (removing) {
-        await ApiCall.write(
-          () => client.from('customer_favorites').delete().eq('customer_id', effectiveCustId).eq('branch_id', branchId),
+        await ApiCall.write<dynamic>(
+          () => Backend.on
+              ? Backend.api.delete('/customer/favorites/$branchId')
+              : SupabaseService.client
+                  .from('customer_favorites')
+                  .delete()
+                  .eq('customer_id', effectiveCustId)
+                  .eq('branch_id', branchId),
           tag: 'remove favorite',
         );
       } else {
-        await ApiCall.write(
-          () => client.from('customer_favorites').upsert(
+        await ApiCall.write<dynamic>(
+          () => Backend.on ? Backend.api.put('/customer/favorites/$branchId') : SupabaseService.client.from('customer_favorites').upsert(
             {
               'customer_id': effectiveCustId,
               'branch_id': branchId,
@@ -607,9 +686,28 @@ class WashUpDbService extends GetxService {
   }
 
   // Remote Write Operations (orders go through OrderService RPCs)
-  /// Throws [ApiException] on a connection failure, or the server's error.
-  Future<void> saveVehicle(VehicleModel vehicle) async {
+  /// Throws [ApiException] on a connection failure, or the server's error. [isNew] is a car that was never saved.
+  Future<void> saveVehicle(VehicleModel vehicle, {bool isNew = false}) async {
     try {
+      if (Backend.on) {
+        final body = {
+          'make': vehicle.make,
+          'model': vehicle.model,
+          'year': vehicle.year,
+          'color': vehicle.color,
+          'plate': vehicle.plate,
+          if (vehicle.isDefault) 'is_default': true,
+        };
+        if (!isNew) {
+          await ApiCall.write(() => Backend.api.patch('/customer/vehicles/${vehicle.id}', body), tag: 'save vehicle');
+          return;
+        }
+        final row = await ApiCall.write(() => Backend.api.post('/customer/vehicles', body: body), tag: 'add vehicle');
+        // The server names the car; a booking needs that id.
+        final index = vehicles.indexOf(vehicle);
+        if (index >= 0) vehicles[index] = VehicleModel.fromJson(Map<String, dynamic>.from(row as Map));
+        return;
+      }
       final client = SupabaseService.client;
       if (vehicle.isDefault) {
         // Ensure at most one default vehicle exists by unsetting others first
@@ -632,8 +730,10 @@ class WashUpDbService extends GetxService {
   /// Returns whether the server deleted it.
   Future<bool> deleteVehicle(String id) async {
     try {
-      await ApiCall.write(
-        () => SupabaseService.client.from('vehicles').delete().eq('id', id),
+      await ApiCall.write<dynamic>(
+        () => Backend.on
+            ? Backend.api.delete('/customer/vehicles/$id')
+            : SupabaseService.client.from('vehicles').delete().eq('id', id),
         tag: 'delete vehicle',
       );
       return true;
@@ -643,17 +743,31 @@ class WashUpDbService extends GetxService {
     }
   }
 
-  /// Throws when the review was not saved, so the screen does not claim it was.
-  Future<void> saveReview(ReviewModel review) async {
+  /// Throws when the review was not saved, so the screen does not claim it was. Returns the id it was saved under.
+  Future<String> saveReview(ReviewModel review) async {
+    if (Backend.on) {
+      final row = await ApiCall.write(
+        () => Backend.api.put('/customer/orders/${review.orderId}/review', body: {
+          'stars': review.stars,
+          'comment': review.comment,
+          'tags': review.tags,
+        }),
+        tag: 'save review',
+      );
+      return row['id'].toString();
+    }
     await ApiCall.write(() => SupabaseService.client.from('reviews').upsert(review.toJson()), tag: 'save review');
+    return review.id;
   }
 
   /// Every review the customer wrote, so the rate prompts (home, notifications,
   /// booking details) skip visits that are already rated.
   Future<void> fetchMyReviews(String customerId) async {
     try {
-      final rows = await ApiCall.read(
-        () => SupabaseService.client.from('reviews').select().eq('customer_id', customerId),
+      final rows = await ApiCall.read<dynamic>(
+        () => Backend.on
+            ? Backend.api.get('/customer/reviews')
+            : SupabaseService.client.from('reviews').select().eq('customer_id', customerId),
         tag: 'my reviews',
       );
       upsertReviews(_rows(rows, ReviewModel.fromJson));
@@ -666,8 +780,10 @@ class WashUpDbService extends GetxService {
   /// otherwise, so a booking reopened later would offer to rate it again.
   Future<void> fetchOrderReview(String orderId) async {
     try {
-      final rows = await ApiCall.read(
-        () => SupabaseService.client.from('reviews').select().eq('order_id', orderId).limit(1),
+      final rows = await ApiCall.read<dynamic>(
+        () => Backend.on
+            ? Backend.api.get('/customer/reviews')
+            : SupabaseService.client.from('reviews').select().eq('order_id', orderId).limit(1),
         tag: 'order review',
       );
       upsertReviews(_rows(rows, ReviewModel.fromJson));
@@ -688,8 +804,10 @@ class WashUpDbService extends GetxService {
   /// guard trigger keeps phone, status and the auth link). Throws when the
   /// server did not save it, so the screen never claims a save that failed.
   Future<void> updateCustomerProfile(String customerId, Map<String, dynamic> changes) async {
-    await ApiCall.write(
-      () => SupabaseService.client.from('customers').update(changes).eq('id', customerId).select('id').single(),
+    await ApiCall.write<dynamic>(
+      () => Backend.on
+          ? Backend.api.patch('/customer/me', changes)
+          : SupabaseService.client.from('customers').update(changes).eq('id', customerId).select('id').single(),
       tag: 'update customer',
     );
   }
@@ -703,6 +821,18 @@ class WashUpDbService extends GetxService {
         customers.refresh();
       }
 
+      if (Backend.on) {
+        if (token == null || token.isEmpty || !Backend.session.signedIn) return;
+        await ApiCall.write(
+          () => Backend.api.post('/customer/push/register', body: {
+            'token': token,
+            'platform': GetPlatform.isIOS ? 'ios' : 'android',
+            if (Backend.api.version.isNotEmpty) 'app_version': Backend.api.version,
+          }),
+          tag: 'save push device',
+        );
+        return;
+      }
       final authUser = SupabaseService.client.auth.currentUser;
       if (authUser != null) {
         // Only store real device push tokens (never Supabase JWTs which start with 'eyJ')
@@ -741,8 +871,13 @@ class WashUpDbService extends GetxService {
     required String locale,
   }) async {
     try {
-      await ApiCall.write(
-        () => SupabaseService.client.from('live_booking_devices').upsert(
+      await ApiCall.write<dynamic>(
+        () => Backend.on ? Backend.api.put('/customer/orders/$orderId/live-devices', body: {
+          'platform': GetPlatform.isIOS ? 'ios' : 'android',
+          'fcm_token': fcmToken,
+          if (activityToken != null) 'activity_token': activityToken,
+          'locale': locale == 'en' ? 'en' : 'ar',
+        }) : SupabaseService.client.from('live_booking_devices').upsert(
           {
             'order_id': orderId,
             'platform': GetPlatform.isIOS ? 'ios' : 'android',
@@ -764,8 +899,8 @@ class WashUpDbService extends GetxService {
 
   Future<void> unfollowLiveBooking(String orderId, String fcmToken) async {
     try {
-      await ApiCall.write(
-        () => SupabaseService.client
+      await ApiCall.write<dynamic>(
+        () => Backend.on ? Backend.api.delete('/customer/orders/$orderId/live-devices', body: {'fcm_token': fcmToken}) : SupabaseService.client
             .from('live_booking_devices')
             .delete()
             .eq('order_id', orderId)
@@ -779,8 +914,10 @@ class WashUpDbService extends GetxService {
 
   Future<void> markNotificationRead(String notifId) async {
     try {
-      await ApiCall.write(
-        () => SupabaseService.client.from('customer_notifications').update({'read': true}).eq('id', notifId),
+      await ApiCall.write<dynamic>(
+        () => Backend.on
+            ? Backend.api.post('/customer/notifications/$notifId/read')
+            : SupabaseService.client.from('customer_notifications').update({'read': true}).eq('id', notifId),
         tag: 'mark notification read',
       );
     } catch (e) {
@@ -791,8 +928,8 @@ class WashUpDbService extends GetxService {
   Future<void> markAllNotificationsRead(String userId) async {
     try {
       final effectiveCustId = _customerIdFor(userId);
-      await ApiCall.write(
-        () => SupabaseService.client
+      await ApiCall.write<dynamic>(
+        () => Backend.on ? Backend.api.post('/customer/notifications/read-all') : SupabaseService.client
             .from('customer_notifications')
             .update({'read': true})
             .eq('customer_id', effectiveCustId),
@@ -806,8 +943,12 @@ class WashUpDbService extends GetxService {
   /// Saves a new complaint and returns the ticket the database gave it.
   /// A plain insert: customers may not update complaints, so an upsert is refused.
   Future<String> insertComplaint(Map<String, dynamic> complaint) async {
-    final row = await ApiCall.write(
-      () => SupabaseService.client.from('complaints').insert(complaint).select('ticket').single(),
+    final row = await ApiCall.write<dynamic>(
+      () => Backend.on
+          ? Backend.api.post('/customer/complaints', body: {
+              for (final key in const ['order_id', 'category', 'description']) key: complaint[key],
+            })
+          : SupabaseService.client.from('complaints').insert(complaint).select('ticket').single(),
       tag: 'save complaint',
     );
     return row['ticket'] as String;
@@ -822,8 +963,8 @@ class WashUpDbService extends GetxService {
 
   Future<List<NotificationModel>> fetchNotifications(String customerId, {bool throwOnError = false}) async {
     try {
-      final res = await ApiCall.read(
-        () => SupabaseService.client
+      final res = await ApiCall.read<dynamic>(
+        () => Backend.on ? Backend.api.get('/customer/notifications', {'limit': 50}) : SupabaseService.client
             .from('customer_notifications')
             .select()
             .eq('customer_id', customerId)
@@ -844,6 +985,7 @@ class WashUpDbService extends GetxService {
   /// Order changes made by the wash (vendor dashboard) arrive live, so the
   /// bookings screens and the live booking widget follow without a refresh.
   void subscribeToCustomerOrders(String customerId) {
+    if (Backend.on) return _followBackend(customerId);
     if (_ordersChannelFor == customerId && _ordersChannel != null) return;
     _removeChannel(_ordersChannel);
     _ordersChannel = null;
@@ -876,11 +1018,40 @@ class WashUpDbService extends GetxService {
     }
   }
 
+  /// Orders and notifications arrive over one connection. Changes made while it was down are read when it is back.
+  void _followBackend(String customerId) {
+    Backend.maybe!.events.start(
+      onChange: (kind, id) => kind == 'order' ? refreshOrder(id) : _readNewNotifications(customerId),
+      onReconnected: () {
+        orders.where((o) => o.status.isUpcoming).map((o) => o.id).toList().forEach(refreshOrder);
+        _readNewNotifications(customerId);
+      },
+    );
+  }
+
+  /// Reads the list again and shows those that were not in it.
+  Future<void> _readNewNotifications(String customerId) async {
+    final known = notifications.map((n) => n.id).toSet();
+    for (final n in (await fetchNotifications(customerId)).reversed) {
+      if (!known.contains(n.id) && !n.read) _alert(n);
+    }
+  }
+
+  static void _alert(NotificationModel notif) {
+    if (!Get.isRegistered<NotificationService>()) return;
+    final isArabic = Get.locale?.languageCode == 'ar';
+    NotificationService.to.showLocalNotification(
+      title: isArabic ? notif.title.ar : notif.title.en,
+      body: isArabic ? notif.body.ar : notif.body.en,
+      payload: jsonEncode({'order_id': notif.orderId, 'type': notif.type}),
+    );
+  }
+
   /// Reloads one order with its items and status history.
   Future<void> refreshOrder(String orderId, {bool throwOnError = false}) async {
     try {
-      final res = await ApiCall.read(
-        () => SupabaseService.client
+      final res = await ApiCall.read<dynamic>(
+        () => Backend.on ? Backend.api.get('/customer/orders/$orderId') : SupabaseService.client
             .from('orders')
             .select('*, order_items(*), order_events(*)')
             .eq('id', orderId)
@@ -889,15 +1060,17 @@ class WashUpDbService extends GetxService {
         tag: 'order',
       );
       if (res == null) return;
-      upsertOrders([OrderModel.fromJson(Map<String, dynamic>.from(res))]);
+      upsertOrders([OrderModel.fromJson(Map<String, dynamic>.from(res as Map))]);
       orders.refresh();
     } catch (e) {
       dev.log('[WashUpDbService] refreshOrder error: $e');
+      if (e is BackendRefusal && e.status == 404) return;
       if (throwOnError) rethrow;
     }
   }
 
   void subscribeToCustomerNotifications(String customerId) {
+    if (Backend.on) return _followBackend(customerId);
     if (_notificationsChannelFor == customerId && _notificationsChannel != null) return;
     _removeChannel(_notificationsChannel);
     _notificationsChannel = null;
@@ -920,14 +1093,7 @@ class WashUpDbService extends GetxService {
                 final notif = NotificationModel.fromJson(newRecord);
                 if (!notifications.any((n) => n.id == notif.id)) {
                   notifications.insert(0, notif);
-                  if (Get.isRegistered<NotificationService>()) {
-                    final isArabic = Get.locale?.languageCode == 'ar';
-                    NotificationService.to.showLocalNotification(
-                      title: isArabic ? notif.title.ar : notif.title.en,
-                      body: isArabic ? notif.body.ar : notif.body.en,
-                      payload: jsonEncode({'order_id': notif.orderId, 'type': notif.type}),
-                    );
-                  }
+                  _alert(notif);
                 }
               } catch (e) {
                 dev.log('[WashUpDbService] Realtime notification parse error: $e');
@@ -955,6 +1121,7 @@ class WashUpDbService extends GetxService {
 
   Future<void> _resubscribeRealtime() async {
     _resubscribeTimer?.cancel();
+    if (Backend.on) return Backend.maybe!.events.wake();
     final ordersFor = _ordersChannelFor;
     final notificationsFor = _notificationsChannelFor;
     final stale = [_ordersChannel, _notificationsChannel];

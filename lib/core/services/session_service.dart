@@ -9,6 +9,8 @@ import 'package:geolocator/geolocator.dart';
 import '../../commons/models/area_model.dart';
 import '../../commons/models/country_model.dart';
 import '../../commons/models/customer_model.dart';
+import '../backend/app_auth.dart';
+import '../backend/backend.dart';
 import '../enums/enums.dart';
 import '../local/cache_controller.dart';
 import '../local/cache_helper.dart';
@@ -98,7 +100,7 @@ class SessionService extends GetxService {
     });
 
     // Listen to Supabase auth state changes
-    SupabaseService.client.auth.onAuthStateChange.listen((data) async {
+    AppAuth.changes.listen((data) async {
       final authUser = data.session?.user;
       final sessionToken = data.session?.accessToken;
 
@@ -154,7 +156,7 @@ class SessionService extends GetxService {
 
     // Signed in while offline: the customer profile could not load yet.
     ConnectivityService.maybe?.onReconnect(() {
-      if (user.value == null && SupabaseService.client.auth.currentUser != null) refreshProfile();
+      if (user.value == null && AppAuth.user != null) refreshProfile();
     });
 
     final cachedDevice = CacheController().getter(key: CacheKeys.deviceCountry);
@@ -187,7 +189,7 @@ class SessionService extends GetxService {
       await CacheController().setter(key: CacheKeys.userToken, value: null);
 
       // Check current Supabase active session token as definitive source
-      final activeToken = SupabaseService.client.auth.currentSession?.accessToken;
+      final activeToken = AppAuth.accessToken;
       if (activeToken != null && activeToken.isNotEmpty) {
         userToken.value = activeToken;
       }
@@ -207,7 +209,7 @@ class SessionService extends GetxService {
 
     // If no cached user or not found in local db, check Supabase auth
     if (user.value == null) {
-      final authUser = SupabaseService.client.auth.currentUser;
+      final authUser = AppAuth.user;
       if (authUser != null) {
         user.value = _db.customerById(authUser.id);
         if (user.value != null) {
@@ -227,8 +229,9 @@ class SessionService extends GetxService {
     try {
       // Secure storage only: no plain copy in SharedPreferences (GAP-070).
       await CacheHelper.assignSecureData(key: CacheKeys.userToken.name, value: token);
-      final uid = userId ?? SupabaseService.client.auth.currentUser?.id;
-      if (uid != null) {
+      final uid = userId ?? AppAuth.user?.id;
+      // On the backend that call registers push tokens, and this is the session's.
+      if (uid != null && !Backend.on) {
         await _db.updateCustomerToken(uid, token);
       }
       await DioHelper.updateHeadersManually();
@@ -238,7 +241,7 @@ class SessionService extends GetxService {
   }
 
   Future<void> clearToken() async {
-    final uid = userId ?? SupabaseService.client.auth.currentUser?.id;
+    final uid = userId ?? AppAuth.user?.id;
     if (uid != null) {
       await _db.updateCustomerToken(uid, null);
     }
@@ -253,6 +256,8 @@ class SessionService extends GetxService {
   }
 
   Future<void> ensureValidSession() async {
+    // The backend's client renews its session with the first request that needs it.
+    if (Backend.on) return;
     try {
       final session = SupabaseService.client.auth.currentSession;
       if (session != null && session.isExpired) {
@@ -280,15 +285,17 @@ class SessionService extends GetxService {
   }
 
   Future<void> refreshProfile() async {
-    final authUser = SupabaseService.client.auth.currentUser;
+    final authUser = AppAuth.user;
     if (authUser == null) return;
     try {
-      final res = await ApiCall.read(
-        () => SupabaseService.client.from('customers').select().eq('user_id', authUser.id).maybeSingle(),
+      final res = await ApiCall.read<dynamic>(
+        () => Backend.on
+            ? Backend.api.get('/customer/me')
+            : SupabaseService.client.from('customers').select().eq('user_id', authUser.id).maybeSingle(),
         tag: 'profile',
       );
       if (res != null) {
-        final cust = CustomerModel.fromJson(Map<String, dynamic>.from(res));
+        final cust = CustomerModel.fromJson(Map<String, dynamic>.from(res as Map));
         final idx = _db.customers.indexWhere((c) => c.id == cust.id);
         if (idx != -1) {
           _db.customers[idx] = cust;
@@ -300,7 +307,7 @@ class SessionService extends GetxService {
         await CacheController().setter(key: CacheKeys.loggedIn, value: true);
 
         // Ensure token is synced if active
-        if (userToken.value != null && cust.accessToken != userToken.value) {
+        if (!Backend.on && userToken.value != null && cust.accessToken != userToken.value) {
           await _db.updateCustomerToken(cust.id, userToken.value);
         }
         await _db.fetchVehicles(cust.id);
@@ -309,7 +316,7 @@ class SessionService extends GetxService {
     } catch (e) {
       final errStr = e.toString();
       // ApiException.toString() keeps the PostgrestException text.
-      if (errStr.contains('JWT expired') || errStr.contains('PGRST303')) {
+      if (!Backend.on && (errStr.contains('JWT expired') || errStr.contains('PGRST303'))) {
         dev.log('[SessionService] JWT expired during refreshProfile. Attempting recovery...');
         try {
           final res = await SupabaseService.client.auth.refreshSession();
@@ -336,7 +343,7 @@ class SessionService extends GetxService {
 
     final effectiveToken = token ??
         userToken.value ??
-        SupabaseService.client.auth.currentSession?.accessToken;
+        AppAuth.accessToken;
 
     if (effectiveToken != null) {
       await saveToken(effectiveToken);
@@ -345,6 +352,8 @@ class SessionService extends GetxService {
     // Guests no longer keep favorites (they sign in first, GAP-037); drop the
     // id older versions stored.
     await CacheController().setter(key: CacheKeys.guestUserId, value: null);
+    // Changes are followed from the sign-in on, not only after the next home refresh.
+    if (Backend.on) _db.subscribeToCustomerOrders(customer.id);
     await _db.loadFavorites(customer.id);
     await _db.fetchVehicles(customer.id);
     await _db.fetchMyReviews(customer.id);
@@ -392,7 +401,7 @@ class SessionService extends GetxService {
     _db.vehicles.clear();
     await CacheController().logout();
     try {
-      await SupabaseService.client.auth.signOut();
+      await AppAuth.signOut();
     } catch (e) {
       dev.log('[SessionService] Supabase sign-out error: $e');
     }

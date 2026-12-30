@@ -10,6 +10,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart' show closeInAppWebView;
 
 import '../../../../commons/models/customer_model.dart';
+import '../../../../core/backend/app_auth.dart';
+import '../../../../core/backend/backend.dart';
+import '../../../../core/backend/backend_client.dart';
+import '../../../../core/backend/backend_session.dart';
 import '../../../../core/constance/supabase_constants.dart';
 import '../../../../core/network/api_call.dart';
 import '../../../../core/services/washup_db_service.dart';
@@ -38,7 +42,10 @@ class AuthRepo {
   Future<String?> sendOtp(String e164Phone) async {
     lastFailureWasNetwork = false;
     try {
-      await ApiCall.write(() => _client.auth.signInWithOtp(phone: e164Phone), tag: 'sendOtp');
+      await ApiCall.write(
+        () => Backend.on ? Backend.api.sendCode(e164Phone) : _client.auth.signInWithOtp(phone: e164Phone),
+        tag: 'sendOtp',
+      );
       return null; // success
     } on AuthException catch (e) {
       dev.log('[AuthRepo] sendOtp error: ${e.message} (status: ${e.statusCode})');
@@ -54,6 +61,10 @@ class AuthRepo {
   Future<String?> verifyOtp(String e164Phone, String code) async {
     lastFailureWasNetwork = false;
     try {
+      if (Backend.on) {
+        await ApiCall.write(() => Backend.api.verifyCode(e164Phone, code), tag: 'verifyOtp');
+        return null;
+      }
       final response = await ApiCall.write(
         () => _client.auth.verifyOTP(
           phone: e164Phone,
@@ -83,7 +94,12 @@ class AuthRepo {
   Future<String?> requestPhoneChange(String e164Phone) async {
     lastFailureWasNetwork = false;
     try {
-      await ApiCall.write(() => _client.auth.updateUser(UserAttributes(phone: e164Phone)), tag: 'requestPhoneChange');
+      await ApiCall.write<dynamic>(
+        () => Backend.on
+            ? Backend.api.post('/customer/me/phone', body: {'phone': e164Phone})
+            : _client.auth.updateUser(UserAttributes(phone: e164Phone)),
+        tag: 'requestPhoneChange',
+      );
       return null;
     } on AuthException catch (e) {
       dev.log('[AuthRepo] requestPhoneChange error: ${e.message} (code: ${e.code})');
@@ -91,6 +107,7 @@ class AuthRepo {
       return mapAuthError(e);
     } catch (e) {
       dev.log('[AuthRepo] requestPhoneChange unexpected error: $e');
+      if (e is BackendRefusal && e.message == 'phone_in_use') throw PhoneInUseException();
       return mapAuthError(e);
     }
   }
@@ -100,8 +117,10 @@ class AuthRepo {
   Future<String?> verifyPhoneChange(String e164Phone, String code) async {
     lastFailureWasNetwork = false;
     try {
-      await ApiCall.write(
-        () => _client.auth.verifyOTP(phone: e164Phone, token: code, type: OtpType.phoneChange),
+      await ApiCall.write<dynamic>(
+        () => Backend.on
+            ? Backend.api.confirmPhone(e164Phone, code)
+            : _client.auth.verifyOTP(phone: e164Phone, token: code, type: OtpType.phoneChange),
         tag: 'verifyPhoneChange',
       );
       return null;
@@ -138,6 +157,18 @@ class AuthRepo {
       // WhatsApp hook failed), which "service unavailable" would hide.
       if (!isVerify && failure.type == ApiErrorType.server) return 'login.sms_error'.tr;
       return failure.message;
+    }
+
+    if (error is BackendRefusal) {
+      return switch (error.message) {
+        'code_wrong' => 'otp.invalid'.tr,
+        'code_expired' => 'otp.expired'.tr,
+        'too_many_requests' => 'login.rate_limit'.tr,
+        'country_not_served' => 'login.countryNotServed'.tr,
+        'phone_in_use' => 'auth.phoneInUse'.tr,
+        'account_suspended' => 'book.suspended'.tr,
+        _ => isVerify ? 'otp.error'.tr : 'login.sms_error'.tr,
+      };
     }
 
     if (error is AuthException) {
@@ -202,6 +233,8 @@ class AuthRepo {
       (c) => c.phone == cleanPhone || c.phone == phone,
     );
     if (local != null) return local;
+    // The backend already joined the account to the customer with this number when the code was confirmed.
+    if (Backend.on) return null;
     try {
       final res = await ApiCall.read(
         () => _client.from('customers').select().eq('phone', cleanPhone).maybeSingle(),
@@ -228,12 +261,14 @@ class AuthRepo {
     );
     if (local != null) return local;
     try {
-      final res = await ApiCall.read(
-        () => _client.from('customers').select().eq('user_id', authId).maybeSingle(),
+      final res = await ApiCall.read<dynamic>(
+        () => Backend.on
+            ? Backend.api.get('/customer/me')
+            : _client.from('customers').select().eq('user_id', authId).maybeSingle(),
         tag: 'customer by auth id',
       );
       if (res != null) {
-        final cust = CustomerModel.fromJson(Map<String, dynamic>.from(res));
+        final cust = CustomerModel.fromJson(Map<String, dynamic>.from(res as Map));
         _db.customers.add(cust);
         return cust;
       }
@@ -257,9 +292,9 @@ class AuthRepo {
   }) async {
     try {
       final cleanPhone = phone.replaceAll(' ', '');
-      final effectiveToken = token ?? _client.auth.currentSession?.accessToken;
-      final res = await ApiCall.write(
-        () => _client.rpc('sync_customer_profile', params: {
+      final effectiveToken = token ?? AppAuth.accessToken;
+      final res = await ApiCall.write<dynamic>(
+        () => Backend.on ? _backendProfile(name: name, locale: locale) : _client.rpc('sync_customer_profile', params: {
           'p_phone': cleanPhone,
           if (name != null) 'p_name': name.trim(),
           'p_locale': locale ?? (Get.locale?.languageCode ?? 'ar'),
@@ -291,6 +326,15 @@ class AuthRepo {
     return null;
   }
 
+  /// The backend knows the confirmed phone and links an existing customer by itself: without a name this only reads the
+  /// profile, with one it creates or renames it.
+  static Future<dynamic> _backendProfile({String? name, String? locale}) => name == null
+      ? Backend.api.get('/customer/me')
+      : Backend.api.patch('/customer/me', {
+          'name': name.trim(),
+          'locale': (locale ?? Get.locale?.languageCode) == 'en' ? 'en' : 'ar',
+        });
+
   /// Register a new customer through sync_customer_profile (the only way to
   /// create one). Throws [PhoneInUseException] or [StateError] on failure,
   /// never returns a local-only customer.
@@ -299,7 +343,7 @@ class AuthRepo {
     final synced = await syncProfile(
       phone: phone.replaceAll(' ', ''),
       name: name,
-      token: token ?? _client.auth.currentSession?.accessToken,
+      token: token ?? AppAuth.accessToken,
     );
     if (synced == null) {
       throw StateError('sync_customer_profile returned no customer for $authId');
@@ -310,7 +354,7 @@ class AuthRepo {
   /// Sign out of Supabase Auth.
   Future<void> signOut() async {
     try {
-      await _client.auth.signOut();
+      await AppAuth.signOut();
     } catch (e) {
       dev.log('[AuthRepo] signOut error: $e');
     }
@@ -364,6 +408,8 @@ class AuthRepo {
       throw const AuthException('Google returned no ID token; check the web client ID.');
     }
 
+    if (Backend.on) return _response(await Backend.api.signInWithGoogle(idToken).timeout(_googleStepTimeout));
+
     // Supabase rejects the token unless the Google provider lists this
     // platform's client ID and, on iOS, skips the nonce check (the Google iOS
     // SDK embeds a nonce it never exposes).
@@ -377,6 +423,8 @@ class AuthRepo {
     return res;
   }
 
+  static AuthResponse _response(BackendLogin login) => AuthResponse(session: login.session, user: login.user);
+
   static const _googleStepTimeout = Duration(seconds: 20);
 
   /// One listener for the browser flow, however many times the user retries.
@@ -385,6 +433,8 @@ class AuthRepo {
   /// In-app browser view OAuth fallback (opens in-app modal instead of separate Chrome app).
   /// Requires washup://login-callback in Supabase Auth -> URL Configuration -> Redirect URLs.
   Future<bool> signInWithGoogleInAppBrowser() async {
+    // The backend takes only the token of the native sign-in.
+    if (Backend.on) return false;
     // supabase_flutter signs in from the washup://login-callback link but leaves
     // the in-app Safari sheet open on iOS, so close it once the session arrives.
     if (GetPlatform.isIOS) {
@@ -435,7 +485,7 @@ class AuthRepo {
   /// user metadata for the profile setup page to pick up.
   /// Requires the Apple provider in Supabase Auth with the app bundle ID as a client ID.
   Future<AuthResponse?> signInWithApple() async {
-    final rawNonce = _client.auth.generateRawNonce();
+    final rawNonce = Backend.on ? newKey() + newKey() : _client.auth.generateRawNonce();
     final hashedNonce = sha256.convert(utf8.encode(rawNonce)).toString();
 
     final AuthorizationCredentialAppleID credential;
@@ -454,16 +504,25 @@ class AuthRepo {
       throw const AuthException('Apple returned no identity token');
     }
 
+    final fullName = [credential.givenName, credential.familyName]
+        .whereType<String>()
+        .where((p) => p.trim().isNotEmpty)
+        .join(' ');
+    if (Backend.on) {
+      return _response(await Backend.api.signInWithApple(
+        idToken: idToken,
+        nonce: rawNonce,
+        authorizationCode: credential.authorizationCode,
+        name: fullName.isEmpty ? null : fullName,
+      ));
+    }
+
     final res = await _client.auth.signInWithIdToken(
       provider: OAuthProvider.apple,
       idToken: idToken,
       nonce: rawNonce,
     );
 
-    final fullName = [credential.givenName, credential.familyName]
-        .whereType<String>()
-        .where((p) => p.trim().isNotEmpty)
-        .join(' ');
     if (fullName.isEmpty) return res;
     try {
       final updated = await _client.auth.updateUser(UserAttributes(data: {'full_name': fullName}));
@@ -481,7 +540,11 @@ class AuthRepo {
   /// [ApiException] when the server could not be reached.
   Future<void> deleteAccount() async {
     try {
-      await ApiCall.write(() => _client.rpc('delete_my_account'), tag: 'delete_my_account');
+      await ApiCall.write<dynamic>(
+        () => Backend.on ? Backend.api.delete('/customer/me') : _client.rpc('delete_my_account'),
+        tag: 'delete_my_account',
+      );
+      if (Backend.on) await Backend.session.end();
     } on PostgrestException catch (e) {
       dev.log('[AuthRepo] deleteAccount refused: ${e.message}');
       if (e.message == 'active_booking') throw ActiveBookingException();
@@ -491,8 +554,8 @@ class AuthRepo {
   }
 
   /// Get the current auth user (if any).
-  User? get currentAuthUser => _client.auth.currentUser;
+  User? get currentAuthUser => AppAuth.user;
 
   /// Get the current auth session access token (if any).
-  String? get currentSessionToken => _client.auth.currentSession?.accessToken;
+  String? get currentSessionToken => AppAuth.accessToken;
 }

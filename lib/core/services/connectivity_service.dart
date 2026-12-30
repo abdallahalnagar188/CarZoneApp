@@ -6,6 +6,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
+import '../backend/backend.dart';
 import '../constance/supabase_constants.dart';
 
 /// Whether the app can reach the backend right now.
@@ -83,7 +84,9 @@ class ConnectivityService extends GetxService with WidgetsBindingObserver {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
       final request = await client
-          .headUrl(Uri.parse('${SupabaseConstants.supabaseUrl}/auth/v1/health'))
+          .headUrl(Uri.parse(
+            Backend.on ? '${Backend.maybe!.address}/health' : '${SupabaseConstants.supabaseUrl}/auth/v1/health',
+          ))
           .timeout(const Duration(seconds: 5));
       final response = await request.close().timeout(const Duration(seconds: 5));
       await response.drain<void>();

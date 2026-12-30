@@ -164,7 +164,7 @@ class CarsController extends GetxController with DisposesWorkers {
           isDefault: vehicles.isEmpty,
         );
         _db.vehicles.add(added);
-        await _db.saveVehicle(added);
+        await _db.saveVehicle(added, isNew: true);
       }
       saving.value = false;
       Get.back();
